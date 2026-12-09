@@ -287,14 +287,47 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       Still unverified: a real model invoking a skill, a skill script
       run under a real OpenCode agent, macOS data-dir paths, and the
       clicked Reset flow in the built app.
-- [ ] Phase 8 — costs/Pulse for OpenCode
-- [ ] Phase 8 — costs/Pulse for OpenCode
+- [x] Phase 8 — costs/Pulse for OpenCode, done 2026-12-09 (stub provider
+      only; no real model, no real keys). New `src/main/opencodeUsage.ts`:
+      `readOpencodeUsage` reads the session's cumulative row from the
+      server's `opencode.db` (`session_v2`, one indexed lookup — the probe
+      proved there is NO `message.updated` event and NO session files in
+      `.opencode/`; the usage event is `session.usage.updated` and the
+      durable record is the database), `readOpencodeContext` reads the
+      last assistant message's tokens with the 262144 local limit.
+      `pricing.ts`: local models price at $0 (tokens still count); cloud
+      models via OpenCode price from the table by their `provider/id` ref —
+      the new tests caught a real bug there (`priceFor('openai/gpt-5')`
+      fell through to Sonnet because the GPT check was `startsWith('gpt-')`,
+      fixed to also match `/gpt-`). Wired into the telemetry fallback
+      (`resolveOpencodeHome`, `hive.opencodeHome`) and the `hive:agentContext`
+      IPC; Pulse receives the sample through the existing non-Claude
+      `pulseTelemetry.cost` branch (`transcript:<session>` key, model
+      `local/qwen4-opencode`), so it folds per session and never into
+      Claude's. Evidence: `docs/opencode-phase8-evidence.md`. Unit tests:
+      new `test/opencode-usage.test.cjs` (15 tests, incl. a real-database
+      test under Electron's Node) + 2 pricing cases; targeted runs 30/30,
+      affected files 105/105; `npm run typecheck` green (node + web). Live
+      acceptance, real `opencode serve` 2.2.7 ×3 + stub provider as the
+      local model (harness `/tmp/oc8/run-acceptance.cjs`):
+      **PASS** — Pam 666/88, Kelly 1665/99, Dwight 2664/99 tokens, all $0,
+      `local/qwen4-opencode`, reader = live session totals, fold keeps the
+      three sessions and a Claude sample on separate keys. Deliberately
+      unchanged: `usage.ts` (locked seam, engine-agnostic),
+      `costLedger.ts` (ledger stays live-OTel-only per #56, as for Codex —
+      OpenCode lifetime totals come from Pulse cost events, not the ledger
+      fold), `pulse.ts` (member facts already carry the roster provider),
+      `transcript.ts` (Claude-only by design; OpenCode writes nothing
+      there). Still unverified: real Qwen4/vLLM and real Anthropic/OpenAI
+      prompts; the cached-input split is assumed from the OpenAI usage
+      shape (stub reports cache 0); macOS/Windows data-dir paths; the
+      clicked Pulse view; an hour of real work in the app.
 - [ ] Phase 9 — connectors/MCP for OpenCode
 - [ ] Phase 10 — UI changes beyond setup/engine lists
 - [ ] Phase 11 — full test parity (unit + smoke + load)
 - [ ] Phase 12 — rollout/docs
 
-## What is NOT done (Phases 8–12)
+## What is NOT done (Phases 9–12)
 
-Costs/Pulse (Phase 8), connectors/MCP (Phase 9), UI changes beyond
-setup/engine lists, full test parity. See `docs/designs/opencode.md`.
+Connectors/MCP (Phase 9), UI changes beyond setup/engine lists, full test
+parity. See `docs/designs/opencode.md`.

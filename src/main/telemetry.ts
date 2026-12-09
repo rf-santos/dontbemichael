@@ -30,6 +30,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes } from 'node:crypto';
 import { readAgentUsage } from './transcript';
 import { readCodexUsage } from './codexUsage';
+import { readOpencodeUsage } from './opencodeUsage';
 import { normalizeModel } from './pricing';
 
 // ─── The locked cross-lane contract (do not change without re-agreeing) ───────
@@ -131,6 +132,13 @@ export interface TelemetryCollectorOptions {
    *  OTel to this collector and writes no transcripts the default reader sees,
    *  so its fallback reads the session's rollout there instead. */
   resolveCodexHome?: (agentId: string) => string | null;
+  /** An OpenCode agent's data directory (the machine's `opencode.db`), or
+   *  null for any other engine. OpenCode sends no OTel to this collector and
+   *  writes no transcripts the default reader sees, so its fallback reads
+   *  the session's row there instead (Phase 8). Like the Codex branch, this
+   *  is the ONLY place the engine dispatch lives: the collector never learns
+   *  engine specifics beyond which home to read. */
+  resolveOpencodeHome?: (agentId: string) => string | null;
 }
 
 export class TelemetryCollector {
@@ -142,6 +150,7 @@ export class TelemetryCollector {
   private readonly resolveCwd?: (agentId: string) => string | null;
   private readonly resolveSessionId?: (agentId: string) => string | undefined;
   private readonly resolveCodexHome?: (agentId: string) => string | null;
+  private readonly resolveOpencodeHome?: (agentId: string) => string | null;
 
   /** sessionId → running accumulation. */
   private readonly sessions = new Map<string, SessionAccum>();
@@ -171,6 +180,7 @@ export class TelemetryCollector {
     this.resolveCwd = opts.resolveCwd;
     this.resolveSessionId = opts.resolveSessionId;
     this.resolveCodexHome = opts.resolveCodexHome;
+    this.resolveOpencodeHome = opts.resolveOpencodeHome;
   }
 
   /** Bind the loopback OTLP listener. The handler is live the instant this
@@ -504,7 +514,10 @@ export class TelemetryCollector {
     const sessionId = this.resolveSessionId?.(agentId);
     if (!sessionId) return null;
     const codexHome = this.resolveCodexHome?.(agentId);
-    const u = codexHome ? readCodexUsage(codexHome, sessionId) : readAgentUsage(cwd, { sessionId });
+    const opencodeHome = !codexHome ? this.resolveOpencodeHome?.(agentId) : null;
+    const u = opencodeHome
+      ? readOpencodeUsage(opencodeHome, sessionId)
+      : codexHome ? readCodexUsage(codexHome, sessionId) : readAgentUsage(cwd, { sessionId });
     if (!u.inputTokens && !u.outputTokens && !u.cacheReadTokens && !u.cacheWriteTokens) return null;
     return {
       agentId,

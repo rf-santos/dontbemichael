@@ -149,6 +149,20 @@ written before these were fixed.
   and `~/.config/opencode/` is never a reset target.
 - No costs/Pulse wiring for OpenCode (Phase 8); local vLLM cost is 0 but
   tokens must still be counted.
+  **Done 2026-12-09, see `docs/opencode-phase8-evidence.md`**:
+  `readOpencodeUsage` reads the session's cumulative row from the server's
+  `opencode.db` (`session_v2`) — the probe proved there is no
+  `message.updated` event (the usage event is `session.usage.updated`)
+  and no session files in `.opencode/`; local models price at $0 in
+  `pricing.ts`, cloud models by their `provider/id` ref; the telemetry
+  fallback, the breaker beat's non-Claude Pulse branch and the context
+  gauge all carry the OpenCode sample with model
+  `local/qwen4-opencode`. Live acceptance: three 2.2.7 servers, tokens
+  match the live session totals at $0, fold keeps sessions separate from
+  each other and from Claude. Still unverified: real Qwen4/vLLM and real
+  cloud prompts, the cached-input split with a real provider, macOS /
+  Windows data-dir paths, and the durable ledger still takes no OpenCode
+  rows (same as Codex — lifetime totals come from Pulse cost events).
 - No Qwen4/vLLM serving in this environment: the spike (see
   `docs/opencode-evidence.md`) proves the server/session/resume loop with a
   labelled stub provider, because this machine has no GPU and no local

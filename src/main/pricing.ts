@@ -48,6 +48,12 @@ const GPT5: ModelPrice = { inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.125
 const GPT5_MINI: ModelPrice = { inputPerM: 0.25, outputPerM: 2, cacheReadPerM: 0.025, cacheWritePerM: 0 };
 const GPT5_NANO: ModelPrice = { inputPerM: 0.05, outputPerM: 0.4, cacheReadPerM: 0.005, cacheWritePerM: 0 };
 
+// A locally served model (OpenCode's `local` provider — vLLM on the owner's
+// machine) costs nothing per token: there is no per-token bill, only the
+// hardware the owner already runs. Tokens still count everywhere (Pulse,
+// breaker caps); only the dollars are zero. Phase 8.
+const LOCAL_PRICE: ModelPrice = { inputPerM: 0, outputPerM: 0, cacheReadPerM: 0, cacheWritePerM: 0 };
+
 /** When the model id is unknown, assume Sonnet 4 (the historical default). */
 const DEFAULT_PRICE: ModelPrice = SONNET_4;
 
@@ -101,10 +107,17 @@ function haikuPrice(m: string, promptTokens: number | undefined): ModelPrice {
  */
 export function priceFor(model: string | undefined | null, promptTokens?: number): ModelPrice {
   const m = normalizeModel(model).toLowerCase();
+  // Local models (OpenCode `local/<id>`, or the bare local id) are free: no
+  // per-token bill exists for them. This is the only new branch Phase 8 adds
+  // here — every Claude/OpenAI family below is untouched.
+  if (m.startsWith('local/') || m === 'qwen4-opencode') return LOCAL_PRICE;
   if (m.includes('opus')) return opusPrice(m);
   if (m.includes('haiku')) return haikuPrice(m, promptTokens);
   if (m.includes('sonnet')) return sonnetPrice(m);
-  if (m.startsWith('gpt-') || m.includes('codex')) {
+  // Bare Codex ids (`gpt-5`) and OpenCode refs (`openai/gpt-5`) alike: the
+  // provider prefix must not hide the family (Phase 8 — this never bit
+  // before because the Claude/Codex path only ever passed bare ids).
+  if (m.startsWith('gpt-') || m.includes('/gpt-') || m.includes('codex')) {
     if (m.includes('nano')) return GPT5_NANO;
     if (m.includes('mini')) return GPT5_MINI;
     return GPT5;
@@ -114,11 +127,13 @@ export function priceFor(model: string | undefined | null, promptTokens?: number
 
 /** A model's output price per million tokens, only when the table really lists
  *  its family; undefined otherwise (priceFor would fall back to Sonnet). Pulse
- *  shows a projected saving only when both models have one. */
+ *  shows a projected saving only when both models have one. A local model is
+ *  listed at 0 — it really is the cheapest option, not an unknown one. */
 export function knownPrice(model: string | undefined | null): number | undefined {
   const m = normalizeModel(model).toLowerCase();
   if (!m) return undefined;
-  if (m.includes('opus') || m.includes('haiku') || m.includes('sonnet') || m.startsWith('gpt-') || m.includes('codex')) return priceFor(m).outputPerM;
+  if (m.startsWith('local/') || m === 'qwen4-opencode') return 0;
+  if (m.includes('opus') || m.includes('haiku') || m.includes('sonnet') || m.startsWith('gpt-') || m.includes('/gpt-') || m.includes('codex')) return priceFor(m).outputPerM;
   return undefined;
 }
 
@@ -132,8 +147,9 @@ export interface TokenSplit {
 
 /**
  * Estimate USD cost for a token split using the model's fallback price row.
- * Used only by the transcript reconciler; the live path trusts Claude's cost.
- * Each Claude caller passes one request, so its prompt size picks the band.
+ * Used by the transcript reconciler and the OpenCode reader; the live path
+ * trusts Claude's cost. Each Claude caller passes one request, so its prompt
+ * size picks the band. A local model prices at 0 by the table above.
  */
 export function estimateCostUsd(model: string | undefined | null, tokens: TokenSplit): number {
   const p = priceFor(model, tokens.inputTokens + tokens.cacheReadTokens + tokens.cacheWriteTokens);

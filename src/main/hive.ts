@@ -106,6 +106,7 @@ import { exitCause } from '../shared/agentExit';
 import { TELEMETRY_TOKEN_HEADER } from './telemetry';
 import { generateOpencodeAgentFiles, opencodeServeArgs, opencodeServerPort, OPENCODE_DEFAULT_CONTEXT_LIMIT, OPENCODE_VETO_ENV_VAR, opencodeVetoEnvValue } from './opencodeConfig';
 import { installOpencodePlugin } from './opencodeBridge';
+import { opencodeDataDir } from './opencodeUsage';
 
 /** A thread id an agent wrote, kept only when it is a plain token. */
 function safeConversation(v: unknown): v is string {
@@ -2088,6 +2089,18 @@ export class HiveManager {
     const agent = this.registry().agents[agentId];
     if (agent?.provider !== 'codex') return null;
     return join(this.agentDir(agentId), '.codex');
+  }
+
+  /** An OpenCode agent's data directory (see opencodeUsage), where the
+   *  server's `opencode.db` holds its sessions; null for other engines or
+   *  no hive. The database is one per machine, not per agent — the session
+   *  id scopes every read — so this returns the shared dir, unlike
+   *  codexHome's per-agent folder. */
+  opencodeHome(agentId: string): string | null {
+    if (!this.root()) return null;
+    const agent = this.registry().agents[agentId];
+    if (agent?.provider !== 'opencode') return null;
+    return opencodeDataDir();
   }
 
   /** Claude Code settings that route every relevant hook through the shim, plus

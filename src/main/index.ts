@@ -4,6 +4,7 @@ import { cutText } from '../shared/cutText';
 import { MAX_NAMES } from '../shared/askFiles';
 import { copyableLink, DEFAULT_COPY_LINK_LABEL, menuLabel } from '../shared/linkMenu';
 import { readCodexContext } from './codexUsage';
+import { readOpencodeContext } from './opencodeUsage';
 import { execFile, spawn } from 'node:child_process';
 import {
   rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync,
@@ -521,7 +522,10 @@ const telemetry = new TelemetryCollector({
   // D11: scopes the transcript fallback to this agent's own session instead of
   // summing every transcript in a (routinely shared) cwd.
   resolveSessionId: (agentId) => hive.lastSession(agentId),
-  resolveCodexHome: (agentId) => hive.codexHome(agentId)
+  resolveCodexHome: (agentId) => hive.codexHome(agentId),
+  // Phase 8: an OpenCode agent's usage comes from the server's opencode.db
+  // (opencodeUsage.ts), never from Claude transcripts.
+  resolveOpencodeHome: (agentId) => hive.opencodeHome(agentId)
 });
 // Usage provider (Seam 1): Oscar's telemetry collector (#7) IS the provider,
 // through the getAgentUsage(agentId) pull seam, so the breaker + cost ledger consumers are
@@ -6768,6 +6772,13 @@ ipcMain.handle('hive:agentContext', (_evt, agentId: unknown) => {
   if (codexHome) {
     const sessionId = hive.lastSession(agentId);
     return sessionId ? readCodexContext(codexHome, sessionId) : null;
+  }
+  // Phase 8: an OpenCode agent's context comes from its session's rows in
+  // the server's opencode.db, as the usage fallback does (telemetry.ts).
+  const opencodeHome = hive.opencodeHome(agentId);
+  if (opencodeHome) {
+    const sessionId = hive.lastSession(agentId);
+    return sessionId ? readOpencodeContext(opencodeHome, sessionId) : null;
   }
   const tp = hookServer.transcriptPath(agentId);
   if (!tp) return null;
