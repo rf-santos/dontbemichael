@@ -13,7 +13,7 @@
 import { providerPreset } from '../shared/agentProvider';
 import { existsSync, readdirSync } from 'node:fs';
 import { engineSetupNeeded, ENGINE_INSTALL_PTY, ENGINE_SIGNIN_PTY, isEngineSetupPty, type EngineSetupStatus } from '../shared/engineSetup';
-import { OPENCODE_VLLM_BASE_URL, opencodeModelRef } from './opencodeConfig';
+import { OPENCODE_VLLM_BASE_URL, opencodeModelRef, resolveOpencodeModel } from './opencodeConfig';
 export { engineSetupNeeded, ENGINE_INSTALL_PTY, ENGINE_SIGNIN_PTY, isEngineSetupPty, type EngineSetupStatus };
 
 /** The inputs findClaudeFast / findOpencodeFast share: the platform, the PATH
@@ -238,9 +238,12 @@ export interface OpencodeProviderConfig {
 
 /** Which model provider an OpenCode office's god model points at: the
  *  `providerID` of its `provider/model` ref (`local`, `anthropic`,
- *  `openai`, anything else). A bare id or no model is the local vLLM. */
+ *  `openai`, anything else). A bare id or no model is the local vLLM.
+ *  Phase 6: a Claude id (`claude-opus-5-5`) resolves to its OpenCode
+ *  equivalent first — without that it read as provider `claude` ("other")
+ *  and the setup card reported the provider unconfigured. */
 export function opencodeProviderKindForModel(model: string | undefined): OpencodeProviderKind {
-  const id = opencodeModelRef(model ?? '').providerID;
+  const id = opencodeModelRef(resolveOpencodeModel(model)).providerID;
   return id === 'local' ? 'local' : id === 'anthropic' ? 'anthropic' : id === 'openai' ? 'openai' : 'other';
 }
 

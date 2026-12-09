@@ -143,6 +143,20 @@ written before these were fixed.
   `docs/opencode-evidence.md`) proves the server/session/resume loop with a
   labelled stub provider, because this machine has no GPU and no local
   Qwen4. Model quality and token counts still need Ricardo's machine.
+- No Claude → OpenCode model migration (Phase 6) — a member saved with a
+  Claude model id (`claude-sonnet-4-6`, `claude-opus-5-5`) reached
+  OpenCode verbatim and the server could not resolve it.
+  **Done 2026-12-09, see `docs/opencode-phase6-evidence.md`**:
+  `resolveOpencodeModel()` in `opencodeConfig.ts` migrates by family
+  (opus → `anthropic/claude-opus-4-5`, sonnet →
+  `anthropic/claude-sonnet-4-5`, haiku → `anthropic/claude-haiku-4-5`,
+  fable/unknown → local Qwen4 default), applied in the generated config
+  + agent file, the watcher bootstrap, and the setup card's provider
+  classification. The 5.x ids map down one generation within their tier
+  (a documented downgrade); the two new migration targets are in both
+  model catalogs. Live check: the migrated ref creates a session and
+  prompts against a real 2.2.7 server (stub-backed). Still unverified:
+  a real Anthropic/OpenAI/Google prompt (no keys on this VM).
 
 ## Files
 

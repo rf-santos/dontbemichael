@@ -32,6 +32,60 @@ export const OPENCODE_VERSION = '2.2.7';
 /** The local Qwen4 model served by vLLM on Ricardo's machine. */
 export const OPENCODE_DEFAULT_MODEL = 'local/qwen4-opencode';
 
+/**
+ * Claude-Code model ids mapped to their OpenCode equivalents, by family
+ * (Phase 6). A member saved with a Claude model — `modelForRole` still
+ * returns Claude ids for workers (`claude-sonnet-4-6`, `claude-haiku-4-5-*`)
+ * and the god default is `claude-opus-5-5` — must never reach OpenCode
+ * verbatim: `claude-sonnet-4-6` is not an OpenCode model ref, and a session
+ * create with `{providerID: 'claude', id: 'sonnet-4-6'}` fails.
+ *
+ * The targets are the newest Anthropic families this build offers in its
+ * OpenCode catalog: `anthropic/claude-opus-4-5` (top),
+ * `anthropic/claude-sonnet-4-5` (middle), `anthropic/claude-haiku-4-5`
+ * (small). The 5.x Claude Code ids (`claude-opus-5-5`, `claude-sonnet-5`,
+ * …) have no Anthropic-API equivalent in this build's catalog, so they map
+ * DOWN one generation within their tier — a real downgrade, recorded here
+ * rather than hidden: a 5.x Opus member becomes Opus 4.5, not Sonnet.
+ * `claude-fable-*` has no Anthropic equivalent at all and falls through to
+ * the local default. Verified against OpenCode's Anthropic provider docs,
+ * which use `anthropic/claude-sonnet-4-5` and `anthropic/claude-haiku-4-5`
+ * as model refs (2026-12-09); the Opus 4.5 / Sonnet 4.6 families are
+ * Anthropic API models of the same generation.
+ */
+const CLAUDE_TO_OPENCODE: ReadonlyArray<[RegExp, string]> = [
+  [/^claude-opus-/, 'anthropic/claude-opus-4-5'],
+  [/^claude-sonnet-/, 'anthropic/claude-sonnet-4-5'],
+  [/^claude-haiku-/, 'anthropic/claude-haiku-4-5']
+];
+
+/** Providers whose `provider/model` refs OpenCode resolves natively
+ *  (built-in providers; API key from the environment). */
+const OPENCODE_KNOWN_PROVIDERS = new Set(['local', 'anthropic', 'openai', 'google']);
+
+/**
+ * Resolves any model id a member may carry into a valid OpenCode model
+ * ref (Phase 6). Claude-Code ids are migrated by family (see
+ * `CLAUDE_TO_OPENCODE`); a `provider/model` ref with a known provider
+ * passes through unchanged; anything else — a bare unknown id, a
+ * `claude-fable-*` id, an unknown provider — falls back to the local
+ * Qwen4 default, so an OpenCode spawn can never be handed a model ref
+ * the server cannot resolve. The `[1m]`-style variant suffix Claude Code
+ * carries (`claude-sonnet-4-6[1m]`) is stripped before matching.
+ */
+export function resolveOpencodeModel(model: string | undefined): string {
+  if (!model) return OPENCODE_DEFAULT_MODEL;
+  const bare = model.replace(/\[[^\]]*\]$/, '');
+  for (const [re, target] of CLAUDE_TO_OPENCODE) {
+    if (re.test(bare)) return target;
+  }
+  if (bare.startsWith('claude-')) return OPENCODE_DEFAULT_MODEL;
+  const slash = bare.indexOf('/');
+  if (slash > 0 && OPENCODE_KNOWN_PROVIDERS.has(bare.slice(0, slash))) return bare;
+  if (slash <= 0 && bare === 'qwen4-opencode') return OPENCODE_DEFAULT_MODEL;
+  return OPENCODE_DEFAULT_MODEL;
+}
+
 /** The Qwen4 model's declared context window (see buildOpencodeConfig's
  *  model limit). The bridge reports it as the context size on usage frames,
  *  so the HookServer's context gauge has a real limit for OpenCode agents
@@ -137,7 +191,14 @@ export interface OpencodeAgentOptions {
  * `local/qwen4-opencode`, `websearch`/`task`/`question` tools off.
  */
 export function buildOpencodeConfig(opts: OpencodeAgentOptions): Record<string, unknown> {
-  const model = opts.model ?? OPENCODE_DEFAULT_MODEL;
+  // Phase 6: a member saved with a Claude model id must never reach the
+  // server verbatim — resolve it to an OpenCode ref first. The local
+  // provider block below is always emitted: it defines the office's local
+  // vLLM provider, and OpenCode ignores an unused provider block, so a
+  // cloud-model agent is unaffected by its presence. Cloud providers
+  // (anthropic/openai/google) need no custom block — OpenCode resolves
+  // them natively, key from the environment.
+  const model = resolveOpencodeModel(opts.model);
   const baseURL = opts.providerBaseUrl ?? OPENCODE_VLLM_BASE_URL;
   return {
     $schema: 'https://opencode.ai/config.json',
@@ -192,11 +253,13 @@ export function opencodeDeniedPaths(policy: AgentFolderPolicy | undefined): stri
 }
 
 function agentFileText(opts: OpencodeAgentOptions): string {
+  // Phase 6: the agent file carries the resolved model, not a raw Claude id.
+  const model = resolveOpencodeModel(opts.model);
   return [
     '---',
     `description: ${opts.role} — hive team member (DontBeMichael office)`,
     'mode: primary',
-    `model: ${opts.model ?? OPENCODE_DEFAULT_MODEL}`,
+    `model: ${model}`,
     '---',
     '',
     'You are a member of a small-business office run by the DontBeMichael hive.',

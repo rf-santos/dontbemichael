@@ -38,7 +38,7 @@
  * stops prompting.
  */
 import { OpencodeClient, type OpencodeSession } from './opencodeServer';
-import { opencodeModelRef, OPENCODE_DEFAULT_MODEL } from './opencodeConfig';
+import { opencodeModelRef, resolveOpencodeModel } from './opencodeConfig';
 import { classifyHook } from './workerWake';
 import { ON_SHIFT_PROMPT } from '../shared/agentProvider';
 
@@ -222,7 +222,10 @@ export class OpencodeWatcher {
     this.bootstrapping = true;
     this.bootstrapAt = now;
     try {
-      const model = this.deps.model ?? OPENCODE_DEFAULT_MODEL;
+      // Phase 6: the model a member carries may be a Claude id
+      // (modelForRole's worker/god defaults) — resolve it to an OpenCode
+      // ref before the session create, or the server rejects the model.
+      const model = resolveOpencodeModel(this.deps.model);
       const session: OpencodeSession = await this.deps.client.createSession({
         title: `${agentId} on shift`,
         model: opencodeModelRef(model),

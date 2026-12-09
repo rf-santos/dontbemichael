@@ -196,7 +196,7 @@ test('the missing-CLI ladder installs OpenCode with the preset command, and has 
 test('the OpenCode picker lists provider/model refs, and Michael defaults to the local Qwen4', () => {
   assert.deepEqual(
     config.modelsForProvider('opencode').map((m) => m.id),
-    [undefined, 'local/qwen4-opencode', 'anthropic/claude-sonnet-4-5', 'openai/gpt-5', 'google/gemini-2.5-pro']
+    [undefined, 'local/qwen4-opencode', 'anthropic/claude-opus-4-5', 'anthropic/claude-sonnet-4-5', 'anthropic/claude-haiku-4-5', 'openai/gpt-5', 'google/gemini-2.5-pro']
   );
   assert.equal(config.defaultGodModel('opencode'), 'local/qwen4-opencode');
   assert.equal(config.defaultGodModel('claude'), 'claude-opus-5-5');

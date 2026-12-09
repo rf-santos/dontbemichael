@@ -70,7 +70,7 @@ test('model picker options stay provider-specific', () => {
   );
   assert.deepEqual(
     modelsForProvider('opencode').map((model) => model.id),
-    [undefined, 'local/qwen4-opencode', 'anthropic/claude-sonnet-4-5', 'openai/gpt-5', 'google/gemini-2.5-pro']
+    [undefined, 'local/qwen4-opencode', 'anthropic/claude-opus-4-5', 'anthropic/claude-sonnet-4-5', 'anthropic/claude-haiku-4-5', 'openai/gpt-5', 'google/gemini-2.5-pro']
   );
 });
 

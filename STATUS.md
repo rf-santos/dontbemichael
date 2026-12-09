@@ -240,9 +240,38 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       today is still the spawn-time missing-CLI ladder; the wired install
       has no button in the Ready step, and there is no `opencodeBlocked`
       restart list (the ladder self-heals a missing CLI in place).
-- [x] Push to `rf-santos/dontbemichael`, branch `opencode` — done 2026-12-09, `cf3c1d4` (see above)
+- [x] Phase 6 — models/providers, done 2026-12-09 (stub provider only;
+      no real cloud keys, no Qwen4). `resolveOpencodeModel()` in
+      `src/main/opencodeConfig.ts` migrates Claude ids by family —
+      opus → `anthropic/claude-opus-4-5`, sonnet →
+      `anthropic/claude-sonnet-4-5`, haiku →
+      `anthropic/claude-haiku-4-5`, fable/unknown → local Qwen4 default —
+      applied in `buildOpencodeConfig()` + agent file, the watcher
+      bootstrap, and `opencodeProviderKindForModel()` (which previously
+      read a Claude god model as provider "other"). The 5.x Claude ids
+      map down one generation within their tier (a real, documented
+      downgrade). `anthropic/claude-opus-4-5` and
+      `anthropic/claude-haiku-4-5` added to both model catalogs (baked +
+      docs, pinned in sync). Evidence:
+      `docs/opencode-phase6-evidence.md`. Unit tests: new
+      `test/opencode-models.test.cjs` (6 tests); `npm run typecheck`
+      green (node + web). Live check, real `opencode serve` 2.2.7 +
+      stub provider (harness `/tmp/oc6/run-phase6.cjs`, binary
+      re-downloaded from the v2.2.7 release): repo-generated files for
+      a `claude-sonnet-4-6[1m]` member carry
+      `anthropic/claude-sonnet-4-5`; session create with the migrated
+      ref → 200 (`ses_da5094974ffeub19AJOA14cpMl`); same ref against a
+      stub-backed anthropic provider → prompt 200, reply "pong from
+      stub". **PASS**. Still unverified: a real Anthropic/OpenAI/Google
+      prompt (no keys on this VM) and a real Qwen4 prompt.
+- [ ] Phase 7 — memory/skills/reset for OpenCode
+- [ ] Phase 8 — costs/Pulse for OpenCode
+- [ ] Phase 9 — connectors/MCP for OpenCode
+- [ ] Phase 10 — UI changes beyond setup/engine lists
+- [ ] Phase 11 — full test parity (unit + smoke + load)
+- [ ] Phase 12 — rollout/docs
 
-## What is NOT done (Phases 6–12)
+## What is NOT done (Phases 7–12)
 
 Memory/skills/reset for OpenCode (Phase 7), costs/Pulse (Phase 8),
 connectors/MCP (Phase 9), UI changes beyond setup/engine lists, full test
