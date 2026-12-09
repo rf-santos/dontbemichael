@@ -83,15 +83,30 @@ async function injectFor(id, t) {
 test('the check covers every engine that claims the hive, and only those', () => {
   const claimed = AGENT_PROVIDER_PRESETS.filter(claimsHive).map((p) => p.id);
   assert.ok(claimed.includes('claude'), 'the engine this build offers must be in the set');
-  // Claude, Codex and Gemini are all that is left (owner, 2026-11-11), and
-  // every one of them claims the hive.
-  assert.deepEqual(claimed, ['claude', 'codex', 'gemini']);
+  // Claude, Codex, Gemini and OpenCode are all that is left (owner, 2026-11-11;
+  // OpenCode joined with the serve-mode branch, 2026-12-08), and every one of
+  // them claims the hive.
+  assert.deepEqual(claimed, ['claude', 'codex', 'gemini', 'opencode']);
 });
 
 test('every engine that claims the hive is spawned with the protocol', async (t) => {
   for (const preset of AGENT_PROVIDER_PRESETS.filter(claimsHive)) {
     await t.test(preset.id, async (st) => {
       const injection = await injectFor(preset.id, st);
+      if (preset.id === 'opencode') {
+        // OpenCode runs behind `opencode serve`: there is no argv prompt to
+        // carry the protocol, so it rides in as files in the agent folder
+        // (OPENCODE_SERVER_DIR). The role file points the agent at them.
+        const dir = injection.env.OPENCODE_SERVER_DIR;
+        assert.ok(dir, 'opencode: OPENCODE_SERVER_DIR must be set');
+        const protocol = fs.readFileSync(path.join(dir, 'hive-protocol.md'), 'utf8');
+        assert.ok(isProtocol(protocol), 'opencode: hive-protocol.md must carry the protocol');
+        assert.ok(fs.existsSync(path.join(dir, 'opencode.json')), 'opencode: opencode.json must exist');
+        assert.ok(fs.existsSync(path.join(dir, 'AGENTS.md')), 'opencode: AGENTS.md must exist');
+        assert.deepEqual(injection.args.filter(isProtocol), [],
+          'opencode: the protocol must not also ride argv');
+        return;
+      }
       if (preset.id === 'codex') {
         const codexConfig = path.join(injection.env.CODEX_HOME, 'config.toml');
         assert.ok(fs.existsSync(codexConfig), 'codex: config.toml must exist');

@@ -3,10 +3,12 @@
 /**
  * Pi is gone (owner, 2026-11-11), and so is every engine but Claude Code, Codex
  * (ChatGPT) and Gemini CLI, the same day: Grok, Kimi, Antigravity, Qwen,
- * OpenCode, Crush, Copilot, Cursor and a custom command. A team member, or
- * Michael, saved on one of them by an older build moves to Claude Code when the
- * office loads: the old command and model go, everything else about the member
- * stays. Claude, Codex and Gemini members are left alone.
+ * Crush, Copilot, Cursor and a custom command. OpenCode was removed that day
+ * too and came back on the `opencode` branch (2026-12-08) as a workers-only
+ * engine, so it is NOT in the removed list any more. A team member, or
+ * Michael, saved on a removed engine by an older build moves to Claude Code
+ * when the office loads: the old command and model go, everything else about
+ * the member stays. Claude, Codex, Gemini and OpenCode members are left alone.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -17,7 +19,7 @@ const loadTs = require('./load-ts.cjs');
 const P = loadTs('src/shared/agentProvider.ts');
 const read = (p) => fs.readFileSync(path.resolve(__dirname, '..', p), 'utf8');
 
-const REMOVED = ['pi', 'grok', 'kimi', 'antigravity', 'qwen', 'opencode', 'crush', 'copilot', 'cursor', 'custom'];
+const REMOVED = ['pi', 'grok', 'kimi', 'antigravity', 'qwen', 'crush', 'copilot', 'cursor', 'custom'];
 /** The program each removed engine ran, as an older build saved it. */
 const REMOVED_COMMANDS = [
   'pi --approve',
@@ -26,7 +28,6 @@ const REMOVED_COMMANDS = [
   'agy -i --model "Gemini 3.1 Pro (High)"',
   'antigravity',
   'qwen --yolo',
-  'opencode --model anthropic/claude-sonnet-4-5',
   'crush --yolo',
   'copilot -s --allow-all-tools --no-ask-user',
   'cursor-agent --force --trust',
@@ -36,17 +37,17 @@ const REMOVED_COMMANDS = [
   'my-own-wrapper --flag'
 ];
 
-test('only Claude Code, Codex and Gemini are engines; the rest are gone', () => {
-  // Value: protects=the removed engines are removed and only those; fails_when=one comes back as a preset or a kept engine is dropped with them; why_new=owner 2026-11-11, only Gemini, Claude and ChatGPT; seam=pure; no_claim=what each kept engine does
-  assert.deepEqual(P.AGENT_PROVIDER_PRESETS.map((p) => p.id), ['claude', 'codex', 'gemini']);
-  for (const id of ['claude', 'codex', 'gemini']) assert.equal(P.isAgentProvider(id), true, id);
+test('only Claude Code, Codex, Gemini and OpenCode are engines; the rest are gone', () => {
+  // Value: protects=the removed engines are removed and only those; fails_when=one comes back as a preset or a kept engine is dropped with them; why_new=owner 2026-11-11, only Gemini, Claude and ChatGPT, plus OpenCode back on the opencode branch (2026-12-08, workers-only); seam=pure; no_claim=what each kept engine does
+  assert.deepEqual(P.AGENT_PROVIDER_PRESETS.map((p) => p.id), ['claude', 'codex', 'gemini', 'opencode']);
+  for (const id of ['claude', 'codex', 'gemini', 'opencode']) assert.equal(P.isAgentProvider(id), true, id);
   for (const id of REMOVED) {
     assert.equal(P.isAgentProvider(id), false, `${id} is no engine`);
     assert.ok(!P.AGENT_PROVIDER_PRESETS.some((p) => p.id === id), `${id} has no preset`);
   }
   assert.equal('BYOK_ENGINES' in P, false, 'the API keys for other engines went with them');
-  // Setup still offers Claude Code only.
-  assert.deepEqual([...P.BUILD_ENGINES], ['claude']);
+  // Setup offers Claude Code and OpenCode (workers-only); the orchestrator stays Claude.
+  assert.deepEqual([...P.BUILD_ENGINES], ['claude', 'opencode']);
 });
 
 test('a member saved on Pi moves to Claude Code and keeps the rest', () => {
@@ -76,12 +77,13 @@ test('a member saved on any removed engine moves to Claude Code and keeps the re
   }
 });
 
-test('Claude Code, Codex and Gemini members are left exactly as they are', () => {
-  // Value: protects=a member on a kept engine keeps its command, model and engine; fails_when=the move touches a kept engine by id or by program; why_new=owner 2026-11-11; seam=pure; no_claim=the spawn itself
+test('Claude Code, Codex, Gemini and OpenCode members are left exactly as they are', () => {
+  // Value: protects=a member on a kept engine keeps its command, model and engine; fails_when=the move touches a kept engine by id or by program; why_new=owner 2026-11-11, plus OpenCode back on the opencode branch (2026-12-08); seam=pure; no_claim=the spawn itself
   const kept = [
     { provider: 'claude', command: 'claude --model claude-opus-5-5 --permission-mode bypassPermissions', model: 'claude-opus-5-5' },
     { provider: 'codex', command: 'codex --model gpt-5.6-sol -a never -s workspace-write', model: 'gpt-5.6-sol' },
     { provider: 'gemini', command: 'gemini --model pro --approval-mode=yolo', model: 'pro' },
+    { provider: 'opencode', command: 'opencode --model local/qwen4-opencode --auto', model: 'local/qwen4-opencode' },
     // Saved with no engine: read from the program.
     { command: 'claude' },
     { command: '/opt/homebrew/bin/claude --model claude-sonnet-5' },
@@ -99,7 +101,7 @@ test('Claude Code, Codex and Gemini members are left exactly as they are', () =>
   // A saved kept engine decides even when the program reads otherwise.
   const explicit = { provider: 'claude', command: 'npx @anthropic-ai/claude-code' };
   assert.equal(P.moveOffRetiredEngine(explicit), explicit);
-  for (const id of ['claude', 'codex', 'gemini']) assert.equal(P.onRetiredEngine(undefined, id), false, `Michael on ${id}`);
+  for (const id of ['claude', 'codex', 'gemini', 'opencode']) assert.equal(P.onRetiredEngine(undefined, id), false, `Michael on ${id}`);
 });
 
 test('a hire link may name Claude Code or Codex, never a removed engine', () => {

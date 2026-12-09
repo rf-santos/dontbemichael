@@ -35,7 +35,7 @@ export const KIND_CLASS: Readonly<Record<FailureKind, FailureClass>> = Object.fr
 /** The engines a report can name. Kept here rather than imported from
  *  agentProvider.ts so this file stays standalone; a test fails when the two
  *  lists differ. */
-export const ENGINES = ['claude', 'codex', 'gemini'] as const;
+export const ENGINES = ['claude', 'codex', 'gemini', 'opencode'] as const;
 
 /** The background check callers. Each logs the check's error verbatim as
  *  `reason`, so the class comes from that text (eng E-R1). */

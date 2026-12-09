@@ -13,6 +13,15 @@
  * Gemini CLI, the two engines closest to being offered, so a change to their
  * presets cannot quietly lose one of these.
  *
+ * OpenCode is the exception that proves the bar, not a hole in it: it is
+ * offered as a WORKERS-ONLY engine (docs/designs/opencode.md), so it must
+ * pass every check except the two that need the Phase 3 lifecycle bridge —
+ * receiving inbox mail, and resuming via a CLI flag (it resumes through the
+ * serve API session id instead). Those two gaps are pinned exactly below:
+ * if OpenCode loses anything else, or gains inbox drain without the bridge,
+ * this test fails. A god-eligible engine (canReceiveInbox) must still pass
+ * the whole bar — Michael cannot run on a worker.
+ *
  * It covers the preset only. Runtime wiring (MCP servers, writable folders,
  * usage and context data, memory tidy up) is tracked in TODOS.md.
  */
@@ -55,8 +64,24 @@ function gaps(id) {
 
 test('every engine this build offers meets the preset readiness bar', () => {
   for (const id of ap.BUILD_ENGINES) {
+    if (!ap.providerPreset(id).canReceiveInbox) continue; // workers-only: see the test below
     assert.deepEqual(gaps(id), [], `${id} is in BUILD_ENGINES but its preset is not ready`);
   }
+});
+
+test('OpenCode, the workers-only engine, meets the bar except the two named Phase 3 gaps', () => {
+  // Value: protects=OpenCode is offered only as a worker, with its two missing jobs named and nothing else missing; fails_when=it loses start/seed/lifecycle/unattended/model/install, or gains inbox/resume without the bridge; why_new=opencode branch 2026-12-08, docs/designs/opencode.md §5; seam=pure; no_claim=the bridge itself (Phase 3) or a live serve
+  assert.deepEqual(
+    gaps('opencode'),
+    [
+      'can receive inbox mail (canReceiveInbox is false)',
+      'can resume a session after a restart (no resumeFlag or resumeSubcommand)'
+    ],
+    'OpenCode must miss exactly these two — inbox drain and CLI resume are Phase 3'
+  );
+  // And the two it does have, by the serve architecture, not by accident:
+  assert.equal(ap.providerPreset('opencode').seedDelivery, 'agent-file', 'seed prompt rides in the generated agent file');
+  assert.deepEqual(ap.bridgeOf('opencode'), { kind: 'server' }, 'lifecycle is reported over the serve API');
 });
 
 for (const id of ['codex', 'gemini']) {

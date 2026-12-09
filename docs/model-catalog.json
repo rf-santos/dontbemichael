@@ -32,6 +32,10 @@
       { "id": "pro", "label": "Pro", "minAppVersion": null, "maxAppVersion": null },
       { "id": "flash", "label": "Flash", "minAppVersion": null, "maxAppVersion": null },
       { "id": "flash-lite", "label": "Flash Lite", "minAppVersion": null, "maxAppVersion": null }
+    ],
+    "opencode": [
+      { "label": "CLI default", "minAppVersion": null, "maxAppVersion": null },
+      { "id": "local/qwen4-opencode", "label": "Qwen4-35B-A3B · local vLLM", "minAppVersion": null, "maxAppVersion": null }
     ]
   }
 }

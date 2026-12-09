@@ -39,7 +39,15 @@ const CONTEXT_COMMANDS: Record<AgentProvider, ProviderContextCommands> = {
 
   // Google Gemini CLI's command reference documents `/compress` as replacing
   // the chat context with a summary and `/clear` as starting a clean context.
-  gemini: { compact: '/compress', clear: '/clear' }
+  gemini: { compact: '/compress', clear: '/clear' },
+
+  // OpenCode in serve mode has no interactive TUI to type into: the server
+  // process runs headless in the PTY and sessions are driven over HTTP, so
+  // there is no slash command the app could type with confidence. Compaction
+  // and clearing for OpenCode are API concerns (Phase 3+), not typed verbs.
+  // `null` here is the honest entry per this file's rule, not a gap left
+  // unchecked — typing `/compact` into the server's PTY would be dead text.
+  opencode: { compact: null, clear: null }
 };
 
 /** Every distinct compaction verb this harness can type, across all providers.

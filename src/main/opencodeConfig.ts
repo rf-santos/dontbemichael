@@ -1,0 +1,220 @@
+/**
+ * OpenCode per-agent configuration (docs/designs/opencode.md).
+ *
+ * An OpenCode worker is not spawned with CLI flags the way Claude/Codex/
+ * Gemini are: it runs as `opencode serve` and reads its identity from files
+ * in its agent folder. This module generates those files:
+ *
+ *   - `AGENTS.md` — the hive protocol pointer, read automatically by OpenCode.
+ *   - `hive-protocol.md` — the full injected hive prompt, written by
+ *     `hive.ensureAgent()` on every spawn (same text Claude gets via
+ *     `--append-system-prompt`).
+ *   - `.opencode/agent/<role>.md` — the custom agent: description, mode,
+ *     model, and a prompt that loads `hive-protocol.md`.
+ *   - `opencode.json` — provider, model, permissions and tools.
+ *
+ * Pure file generation plus the deterministic per-agent server port; no
+ * process is started here (see `opencodeServer.ts`).
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AgentFolderPolicy } from '../shared/folderAccess';
+
+/** Pinned: the Qwen4 adapter previews were evaluated on 2.2.7, and the 2.x
+ *  server API is experimental. Do not float this. */
+export const OPENCODE_VERSION = '2.2.7';
+
+/** The local Qwen4 model served by vLLM on Ricardo's machine. */
+export const OPENCODE_DEFAULT_MODEL = 'local/qwen4-opencode';
+
+/** vLLM's OpenAI-compatible endpoint. The adapter preview was evaluated
+ *  with thinking at `xhigh`; that is a property of the vLLM serving config,
+ *  not of this file. */
+export const OPENCODE_VLLM_BASE_URL = 'http://localhost:8000/v1';
+
+/** `opencode serve` binds 127.0.0.1 only (see `opencodeServeArgs`); ports are
+ *  picked deterministically per agent id so two members never collide and a
+ *  respawn reuses its own port. Loopback-only is one layer; the other is the
+ *  per-start server password set via `OPENCODE_SERVER_PASSWORD` by
+ *  `hive.ensureAgent()` / `opencodeServer.startOpencodeServer` (Basic
+ *  `opencode:<password>`, verified against live 2.2.7). */
+export const OPENCODE_PORT_BASE = 4100;
+export const OPENCODE_PORT_SPAN = 100;
+
+export function opencodeServerPort(agentId: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < agentId.length; i++) {
+    h ^= agentId.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return OPENCODE_PORT_BASE + (h % OPENCODE_PORT_SPAN);
+}
+
+/** Args for the server process: `opencode serve --port <port>
+/// --hostname 127.0.0.1`. Returned by `hive.ensureAgent()` as the spawn args
+ *  for an OpenCode member, so the PTY runs the server itself. */
+export function opencodeServeArgs(port: number): string[] {
+  return ['serve', '--port', String(port), '--hostname', '127.0.0.1'];
+}
+
+export interface OpencodePermissions {
+  edit: 'allow' | 'deny';
+  bash: 'allow' | 'deny';
+  read: 'allow' | 'deny';
+  glob: 'allow' | 'deny';
+  grep: 'allow' | 'deny';
+  webfetch: 'allow' | 'deny';
+  websearch: 'allow' | 'deny';
+}
+
+/**
+ * The OpenCode permission map for one agent. File and shell tools are
+ * allowed inside the agent's own folders (the folder walls are enforced by
+ * the veto list in `opencodeDeniedPaths` and, from Phase 4, by a plugin);
+ * the web is denied for everyone except Research, the office's only agent
+ * with internet access.
+ */
+export function opencodePermissions(isResearch: boolean): OpencodePermissions {
+  return {
+    edit: 'allow',
+    bash: 'allow',
+    read: 'allow',
+    glob: 'allow',
+    grep: 'allow',
+    webfetch: isResearch ? 'allow' : 'deny',
+    websearch: isResearch ? 'allow' : 'deny'
+  };
+}
+
+export interface OpencodeAgentOptions {
+  agentId: string;
+  /** The agent's role slug, used for `.opencode/agent/<role>.md`. */
+  role: string;
+  /** The full injected hive prompt (from `hive.ensureAgent()`). */
+  prompt: string;
+  model?: string;
+  isResearch?: boolean;
+  isGod?: boolean;
+  /** Override for the local vLLM base URL (tests / a non-default install). */
+  providerBaseUrl?: string;
+  /** The folder policy for this agent, when known: its deny lists become
+   *  the veto paths the Phase 4 plugin will enforce. */
+  folderPolicy?: AgentFolderPolicy;
+}
+
+/**
+ * The `opencode.json` object for one agent. Mirrors the config used for the
+ * Qwen4 adapter preview evaluation: local OpenAI-compatible provider,
+ * `local/qwen4-opencode`, `websearch`/`task`/`question` tools off.
+ */
+export function buildOpencodeConfig(opts: OpencodeAgentOptions): Record<string, unknown> {
+  const model = opts.model ?? OPENCODE_DEFAULT_MODEL;
+  const baseURL = opts.providerBaseUrl ?? OPENCODE_VLLM_BASE_URL;
+  return {
+    $schema: 'https://opencode.ai/config.json',
+    provider: {
+      local: {
+        npm: '@ai-sdk/openai-compatible',
+        name: 'Qwen4 (vLLM)',
+        // Dummy placeholder, not a real credential: the OpenAI-compatible SDK
+        // requires an apiKey value even for a local endpoint with no auth
+        // (spike, 2026-12-08). vLLM ignores it.
+        options: { baseURL, timeout: 600000, apiKey: 'local-no-key' },
+        models: {
+          // Limits from the adapter preview evaluation: 256k context, up to
+          // 64k output tokens per call.
+          'qwen4-opencode': {
+            name: 'Qwen4-35B-A3B-opencode-adapted',
+            limit: { context: 262144, output: 65536 }
+          }
+        }
+      }
+    },
+    model,
+    agent: {
+      [opts.role]: {
+        mode: 'primary',
+        model,
+        prompt: '{file:./hive-protocol.md}',
+        permission: opencodePermissions(!!opts.isResearch)
+      }
+    },
+    tools: { websearch: false, task: false, question: false }
+  };
+}
+
+/**
+ * The absolute paths this agent must never touch, derived from its folder
+ * policy (Claude sandbox deny lists + permission deny rules, which name
+ * absolute folders). OpenCode has no per-path permission in `opencode.json`,
+ * so this list is carried for the Phase 4 veto plugin; until then it is
+ * recorded here and in the generated `opencode.json`'s `_hive` block so the
+ * gap is visible, not silent.
+ *
+ * NOTE: the `_hive` block is app metadata, not an OpenCode field — OpenCode
+ * ignores unknown top-level keys.
+ */
+export function opencodeDeniedPaths(policy: AgentFolderPolicy | undefined): string[] {
+  if (!policy) return [];
+  const out = new Set<string>();
+  for (const p of [...policy.sandbox.denyRead, ...policy.sandbox.denyWrite]) {
+    if (p) out.add(p);
+  }
+  // Permission deny rules are `Read(//abs/path/**)` / `Edit(//abs/path)`:
+  // keep only the absolute path they name, when one can be read off.
+  for (const r of policy.deny) {
+    const m = /^\w+\(\/{1,2}(.+?)(?:\/\*\*)?\)$/.exec(r);
+    if (m) out.add(`/${m[1]}`);
+  }
+  return [...out].sort();
+}
+
+function agentFileText(opts: OpencodeAgentOptions): string {
+  return [
+    '---',
+    `description: ${opts.role} — hive team member (DontBeMichael office)`,
+    'mode: primary',
+    `model: ${opts.model ?? OPENCODE_DEFAULT_MODEL}`,
+    '---',
+    '',
+    'You are a member of a small-business office run by the DontBeMichael hive.',
+    'Your full protocol — identity, house rules, folder boundaries, how to read',
+    'your inbox and where to write your replies — is in `hive-protocol.md` in',
+    'this folder. Follow it exactly; it is the same protocol Claude Code',
+    'members receive as a system prompt.',
+    ''
+  ].join('\n');
+}
+
+function agentsMdText(opts: OpencodeAgentOptions): string {
+  return [
+    '# Hive protocol',
+    '',
+    `You are ${opts.role} in a DontBeMichael office. Your full protocol is in`,
+    '`hive-protocol.md` in this folder: identity, house rules, folder',
+    'boundaries, inbox/outbox, memory. Read it at the start of every session',
+    'and follow it exactly.',
+    ''
+  ].join('\n');
+}
+
+/**
+ * Writes the four OpenCode files for one agent into its agent folder and
+ * returns their paths. Overwrites on every spawn, like `identity.md`: a
+ * respawn always rides with the current protocol and config.
+ */
+export function generateOpencodeAgentFiles(dir: string, opts: OpencodeAgentOptions): string[] {
+  const config = buildOpencodeConfig(opts);
+  const denied = opencodeDeniedPaths(opts.folderPolicy);
+  const withHive = { ...config, _hive: { agentId: opts.agentId, deniedPaths: denied } };
+  const agentDir = join(dir, '.opencode', 'agent');
+  mkdirSync(agentDir, { recursive: true });
+  const files: Array<[string, string]> = [
+    [join(dir, 'AGENTS.md'), agentsMdText(opts)],
+    [join(dir, 'hive-protocol.md'), opts.prompt],
+    [join(agentDir, `${opts.role}.md`), agentFileText(opts)],
+    [join(dir, 'opencode.json'), `${JSON.stringify(withHive, null, 2)}\n`]
+  ];
+  for (const [path, text] of files) writeFileSync(path, text, 'utf8');
+  return files.map(([path]) => path);
+}

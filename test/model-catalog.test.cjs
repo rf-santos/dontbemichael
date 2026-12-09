@@ -91,7 +91,7 @@ test('the catalog is the schema config.ts expects', () => {
   assert.equal(catalog.version, 1);
   assert.deepEqual(
     Object.keys(catalog.providers).sort(),
-    ['claude', 'codex', 'gemini'].sort()
+    ['claude', 'codex', 'gemini', 'opencode'].sort()
   );
 });
 

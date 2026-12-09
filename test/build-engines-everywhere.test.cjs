@@ -17,8 +17,8 @@ const loadTs = require('./load-ts.cjs');
 
 const read = (rel) => fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
 
-test('this build offers Claude Code only', () => {
-  assert.deepEqual([...loadTs('src/shared/agentProvider.ts').BUILD_ENGINES], ['claude']);
+test('this build offers Claude Code and OpenCode', () => {
+  assert.deepEqual([...loadTs('src/shared/agentProvider.ts').BUILD_ENGINES], ['claude', 'opencode']);
 });
 
 test('the hire dialog lists this build\'s engines, plus an imported hire\'s', () => {

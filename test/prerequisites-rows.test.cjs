@@ -15,10 +15,10 @@ const loadTs = require('./load-ts.cjs');
 const { toolCatalog, prerequisiteRows } = loadTs('src/shared/toolCatalog.ts');
 const { SHOW_DEV_TOOLS } = loadTs('src/shared/buildFeatures.ts');
 
-test('the page shows Claude Code, uv and MemPalace, nothing else', () => {
+test('the page shows Claude Code, OpenCode, uv and MemPalace, nothing else', () => {
   assert.equal(SHOW_DEV_TOOLS, false);
   const ids = prerequisiteRows(toolCatalog()).map((t) => t.id).sort();
-  assert.deepEqual(ids, ['engine:claude', 'mempalace', 'uv']);
+  assert.deepEqual(ids, ['engine:claude', 'engine:opencode', 'mempalace', 'uv']);
 });
 
 test('the switch brings every row back, and the catalog itself is untouched', () => {
@@ -35,9 +35,9 @@ test('the panel filters what it shows, not what main reports', () => {
 });
 
 test('Agents & Models has no API keys panel: no kept engine reads one', () => {
-  // Value: protects=the other engines' API keys panel stays gone with them; fails_when=the panel or its switch comes back; why_new=owner 2026-11-11, only Claude, Gemini and ChatGPT; seam=source pins; no_claim=a rendered Settings
+  // Value: protects=the other engines' API keys panel stays gone with them; fails_when=the panel or its switch comes back; why_new=owner 2026-11-11, only Claude, Gemini and ChatGPT, plus OpenCode back as a workers-only engine (2026-12-08) that reads no API key either — its model is local vLLM; seam=source pins; no_claim=a rendered Settings
   const P = loadTs('src/shared/agentProvider.ts');
-  assert.deepEqual([...P.BUILD_ENGINES], ['claude']);
+  assert.deepEqual([...P.BUILD_ENGINES], ['claude', 'opencode']);
   assert.equal('showByokSettings' in P, false);
   assert.equal(fs.existsSync(path.resolve(__dirname, '../src/renderer/src/components/AiEnginesSettings.tsx')), false);
   const modal = fs.readFileSync(path.resolve(__dirname, '../src/renderer/src/components/SettingsModal.tsx'), 'utf8');

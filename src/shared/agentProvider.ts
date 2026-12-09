@@ -1,8 +1,13 @@
 /**
  * Agent providers — the CLI a worker runs on: Claude Code, the OpenAI Codex CLI
- * (`codex`, the ChatGPT engine) or Google's Gemini CLI (`gemini`). Every other
- * engine was removed (owner, 2026-11-11); a member saved on one moves to Claude
- * Code when it is loaded (onRetiredEngine).
+ * (`codex`, the ChatGPT engine), Google's Gemini CLI (`gemini`), or OpenCode
+ * (`opencode`, driven over HTTP via `opencode serve`, see
+ * docs/designs/opencode.md). Every other engine was removed (owner,
+ * 2026-11-11); a member saved on one moves to Claude Code when it is loaded
+ * (onRetiredEngine). OpenCode was removed then too and brought back on the
+ * `opencode` branch (2026-12-08) as a workers-only engine: it drains no inbox
+ * mail and resumes via the serve API session id, not a CLI flag, until the
+ * Phase 3 lifecycle bridge lands.
  * Each provider declares how to build its spawn command (model/auto-mode flags) and
  * whether it accepts the hive's Claude-specific identity injection
  * (`--append-system-prompt` + `--settings`).
@@ -14,13 +19,15 @@ import { COMMAND_GROUPS as CLAUDE_COMMAND_GROUPS } from './claudeCommands';
 import { CODEX_COMMAND_GROUPS } from './codexCommands';
 import { tokenizeCommand } from './commandLine';
 
-export type AgentProvider = 'claude' | 'codex' | 'gemini';
+export type AgentProvider = 'claude' | 'codex' | 'gemini' | 'opencode';
 
 /** Structured descriptor for how a NON-hiveAware provider gets hive lifecycle
  *  events (live status + Stop→inbox-drain + cost): a config-file hook shim is
  *  installed (codex/gemini). Codex's is derived from the legacy `hookBridge` by
- *  `bridgeOf`. */
-export type BridgeDescriptor = { kind: 'hooks'; shim: 'codex' | 'gemini' };
+ *  `bridgeOf`. OpenCode reports lifecycle over its own server instead
+ *  (`{kind:'server'}`): session status is polled through
+ *  `src/main/opencodeServer.ts`; there is no hook shim until Phase 3. */
+export type BridgeDescriptor = { kind: 'hooks'; shim: 'codex' | 'gemini' } | { kind: 'server' };
 
 /** How the agent's identity, house rules, folder boundaries, work style and
  *  standing goal are delivered so they survive compaction and resume (#298):
@@ -130,12 +137,20 @@ export interface AgentProviderPreset {
   resumeSubcommand?: string; // CLIs that resume via a subcommand instead of a flag (Codex: `codex resume [OPTIONS] [SESSION_ID]`)
   /** How the agent's identity and rules are delivered so they survive compaction and resume (#298). */
   instructionsDelivery?: InstructionsDelivery;
+  /** How the hive seed prompt reaches an engine that takes neither a flag nor
+   *  a positional prompt: OpenCode reads it from the generated agent file
+   *  (`.opencode/agent/<role>.md` + `AGENTS.md`, see `opencodeConfig.ts`).
+   *  The readiness bar treats this like a prompt flag. */
+  seedDelivery?: 'agent-file';
 }
 
-/** The engines this build offers the owner. Only Claude Code is supported for
- *  now; the Codex and Gemini presets stay below, fully wired, so bringing one
- *  back means adding its id here and nothing else. Setup's manager step reads this. */
-export const BUILD_ENGINES: readonly AgentProvider[] = ['claude'];
+/** The engines this build offers the owner. Claude Code is the orchestrator's
+ *  engine; OpenCode joins as a workers-only engine (docs/designs/opencode.md):
+ *  it runs team members but cannot run Michael until the Phase 3 lifecycle
+ *  bridge lands (no inbox drain, no CLI resume). The Codex and Gemini presets
+ *  stay below, fully wired, so bringing one back means adding its id here and
+ *  nothing else. Setup's manager step reads this. */
+export const BUILD_ENGINES: readonly AgentProvider[] = ['claude', 'opencode'];
 
 export const AGENT_PROVIDER_PRESETS: AgentProviderPreset[] = [
   {
@@ -241,11 +256,49 @@ export const AGENT_PROVIDER_PRESETS: AgentProviderPreset[] = [
     installCommand: 'npm install -g @google/gemini-cli',
     docsUrl: 'https://github.com/google-gemini/gemini-cli',
     instructionsDelivery: 're-injected on compact'
+  },
+  {
+    // OpenCode, driven over HTTP via `opencode serve` (docs/designs/opencode.md).
+    // NOT a PTY CLI in the Claude/Codex/Gemini sense: `ensureAgent()` returns
+    // `serve` args and the per-agent files (`AGENTS.md`,
+    // `.opencode/agent/<role>.md`, `opencode.json`) that carry the hive
+    // protocol, and `opencodeServer.ts` drives the session. Workers-only in
+    // v1: no inbox drain and no CLI resume until the Phase 3 bridge lands,
+    // so Michael cannot run on it yet (see the readiness bar).
+    id: 'opencode',
+    label: 'OpenCode',
+    defaultCommand: 'opencode',
+    commandGroups: [],
+    // `--auto` approves permissions that are not explicitly denied in
+    // opencode.json; the permission map itself is generated per agent, so a
+    // run without it stops at the first write.
+    autoModeFlag: '--auto',
+    autoFlag: '--auto',
+    supportsModel: true,
+    modelFlag: '--model',
+    hiveAware: false,
+    // Lifecycle comes from the server (session status over HTTP), not hooks.
+    bridge: { kind: 'server' },
+    // False until Phase 3: the router bounces inbox mail to Michael instead
+    // of delivering it to an agent that cannot drain it.
+    canReceiveInbox: false,
+    // Local Qwen4 via vLLM; the xhigh adapter preview is only valid at xhigh
+    // effort (docs/designs/opencode.md). Advisory + user-overridable.
+    recommendedOrchestratorModel: 'local/qwen4-opencode',
+    // Resume is via the serve API session id (`ses_...`, stored in the
+    // registry), not a CLI flag — hence no resumeFlag/resumeSubcommand.
+    resumeFlag: undefined,
+    // Pinned: the Qwen4 adapter previews were evaluated on 2.2.7, and the
+    // 2.x server API is experimental. Do not float this.
+    installCommand: 'npm install -g @opencode/cli@2.2.7',
+    docsUrl: 'https://opencode.ai/docs',
+    instructionsDelivery: 'system-level',
+    seedDelivery: 'agent-file'
   }
 ];
 
 export function isAgentProvider(value: unknown): value is AgentProvider {
-  return value === 'claude' || value === 'codex' || value === 'gemini';
+  return value === 'claude' || value === 'codex' || value === 'gemini' || value === 'opencode';
 }
 
 export function normalizeAgentProvider(value: unknown): AgentProvider | undefined {
@@ -280,29 +333,32 @@ function commandBinary(command: string | undefined): string {
 }
 
 /** Infer the provider from a command (or honor an explicit override). Any
- *  program but codex and gemini reads as Claude Code: a member saved on another
- *  program is moved to Claude Code when it is loaded (onRetiredEngine), so only
- *  `claude`, a path to it, or no command reaches here in practice. */
+ *  program but codex, gemini and opencode reads as Claude Code: a member saved
+ *  on another program is moved to Claude Code when it is loaded
+ *  (onRetiredEngine), so only `claude`, a path to it, or no command reaches
+ *  here in practice. */
 export function inferAgentProvider(command: string | undefined, explicit?: unknown): AgentProvider {
   const normalized = normalizeAgentProvider(explicit);
   if (normalized) return normalized;
   const bin = commandBinary(command);
   if (bin === 'codex') return 'codex';
   if (bin === 'gemini') return 'gemini';
+  if (bin === 'opencode') return 'opencode';
   return 'claude';
 }
 
 /** Engines a past build ran that this one no longer does: Pi, then Grok, Kimi,
- *  Antigravity, Qwen, OpenCode, Crush, Copilot, Cursor and a custom command
- *  (owner, 2026-11-11: only Claude, Gemini and ChatGPT). Their ids are not
- *  AgentProviders any more, so a team member or Michael saved on one is moved
- *  to Claude Code where it is loaded. */
+ *  Antigravity, Qwen, Crush, Copilot, Cursor and a custom command
+ *  (owner, 2026-11-11: only Claude, Gemini and ChatGPT). OpenCode was on this
+ *  list and came back on the `opencode` branch (2026-12-08), so it is NOT
+ *  here any more. Their ids are not AgentProviders any more, so a team member
+ *  or Michael saved on one is moved to Claude Code where it is loaded. */
 const RETIRED_ENGINES: ReadonlySet<string> = new Set([
-  'pi', 'grok', 'kimi', 'antigravity', 'qwen', 'opencode', 'crush', 'copilot', 'cursor', 'custom'
+  'pi', 'grok', 'kimi', 'antigravity', 'qwen', 'crush', 'copilot', 'cursor', 'custom'
 ]);
 
 /** The programs the kept engines run. */
-const ENGINE_BINARIES: ReadonlySet<string> = new Set(['claude', 'codex', 'gemini']);
+const ENGINE_BINARIES: ReadonlySet<string> = new Set(['claude', 'codex', 'gemini', 'opencode']);
 
 /** Was this saved member set up on a retired engine? A saved engine id
  *  decides; with none saved, the command's program does: any program but

@@ -104,6 +104,7 @@ import { DURABLE_OPS, isHeldRename, NO_SYNC_OPS, NO_WAIT_OPS, RENAME_RETRY_MS, s
 import { appendHiveFile, isInside, plainFolderBelow, readHiveText, writeHiveFile } from './hiveFile';
 import { exitCause } from '../shared/agentExit';
 import { TELEMETRY_TOKEN_HEADER } from './telemetry';
+import { generateOpencodeAgentFiles, opencodeServeArgs, opencodeServerPort } from './opencodeConfig';
 
 /** A thread id an agent wrote, kept only when it is a plain token. */
 function safeConversation(v: unknown): v is string {
@@ -523,6 +524,10 @@ export interface AgentMeta {
   name: string;
   /** Which CLI this agent runs on. Defaults to 'claude' when unset (legacy). */
   provider?: AgentProvider;
+  /** The model the owner picked for this member, when one was picked. Claude
+   *  members carry it in the spawn command string instead; OpenCode reads it
+   *  here, because its model lives in the generated `opencode.json`. */
+  model?: string;
   role?: string;
   capabilities?: string[];
   cwd: string;
@@ -1499,6 +1504,44 @@ export class HiveManager {
     if (opts.theme) env.COLORFGBG = opts.theme === 'dark' ? '15;0' : '0;15';
 
     const claudeProvider = isClaudeProvider(meta.provider ?? 'claude');
+
+    // OpenCode (docs/designs/opencode.md) runs as `opencode serve`, one
+    // server per agent on 127.0.0.1, and takes no CLI flags at all: the hive
+    // protocol rides in as files — AGENTS.md, hive-protocol.md,
+    // .opencode/agent/<role>.md and opencode.json — generated here on every
+    // spawn, and the session is driven over HTTP by opencodeServer.ts (the
+    // preset's `bridge: { kind: 'server' }`). The PTY runs the server
+    // process itself; the spawn handler's `settingsApplied` check passes
+    // because OpenCode takes no `--settings` (see index.ts).
+    //
+    // Workers-only in v1: the preset's `canReceiveInbox` is false, so the
+    // router bounces mail to Michael until the Phase 3 bridge lands, and
+    // resume is by serve session id (`ses_...`, recorded by recordSession),
+    // not a CLI flag. No Claude settings file is written for these agents.
+    if (meta.provider === 'opencode') {
+      const prompt = this.injectedPrompt(meta, dir, root, opts.knowledgeGraph ?? false, opts.kgCliPath, opts.businessFolder, opts.docTextCliPath, opts.kgRoot, opts.meaningSearch, opts.business);
+      this._injectedPrompts.set(meta.id, prompt);
+      generateOpencodeAgentFiles(dir, {
+        agentId: meta.id,
+        role,
+        prompt,
+        model: meta.model ?? providerPreset('opencode').recommendedOrchestratorModel,
+        isResearch: meta.id === RESEARCH_ID,
+        isGod: !!meta.isGod,
+        folderPolicy: opts.folderPolicy
+      });
+      const port = opencodeServerPort(meta.id);
+      env.OPENCODE_PORT = String(port);
+      env.OPENCODE_SERVER_DIR = dir;
+      // The server's password, set per start (opencodeServer.ts): with
+      // OPENCODE_SERVER_PASSWORD set, `opencode serve` prints no generated
+      // password and accepts this one; the client authenticates with Basic
+      // `opencode:<password>`. A fresh per-start secret, like HIVE_HOOK_SEAL
+      // above, held in memory only — never written to disk.
+      env.OPENCODE_SERVER_PASSWORD = this.mintHookToken(meta.id);
+      const deg = rosterNote ? { degraded: rosterNote } : {};
+      return { args: opencodeServeArgs(port), env, ...deg };
+    }
 
     // Non-hive-aware providers (OpenAI's `codex`, Google's `gemini`) don't
     // understand Claude Code's flags (no `--append-system-prompt`, no telemetry,
