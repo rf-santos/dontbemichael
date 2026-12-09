@@ -358,11 +358,66 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       and the token lives in the agent's own `opencode.json` rather than a
       0600 private file (per-agent, per-spawn, broker-enforced — recorded
       in the evidence, not hidden).
-- [ ] Phase 10 — UI changes beyond setup/engine lists
+- [x] Phase 10 — UI, done 2026-12-09 (stub provider only; no real
+      model, no real cloud keys). Resume: the preset gains
+      `resumeViaSession` and the spawn path gains the `--session` branch
+      — OpenCode resumes via the serve-API session id stored in the
+      registry, claimed only when the row is still in the server's
+      `opencode.db` (`opencodeSessionExists`, read-only better-sqlite3
+      seam); nothing rides in argv, the watcher reuses the recorded id
+      on its first beat (Phase 3). The Restart & Continue button now
+      shows for OpenCode workers too, and the god's button actually
+      works for an OpenCode god (pre-check via the new
+      `opencode:sessionExists` IPC, mirroring the Claude transcript
+      check). Work tab: a new session event stream
+      (`src/shared/opencodeSessionFeed.ts` +
+      `OpencodeSessionStream.tsx`, polling the new
+      `opencode:sessionFeed` IPC every 2 s) replaces the serve PTY log
+      for OpenCode agents — prompts, replies, tool calls with file /
+      command + status + first result line, chronological, idle markers
+      skipped; Claude/Codex/Gemini keep the PTY. Settings: new
+      `OpencodeSettings.tsx` (Settings > Agents: provider / model /
+      server port, live from `opencode:serverPort`) and
+      `ClaudeSignInSettings` hides for an OpenCode office; the engine
+      picker and model selectors already surfaced OpenCode through
+      `BUILD_ENGINES` (verified, no fix). Connector-lookup house rule
+      11 has an OpenCode wording (`hive.ts`,
+      `CONNECTOR_LOOKUP_HOUSE_RULE_OPENCODE`) that never names the
+      Claude account; the Claude wording is byte-identical. The
+      restart-needed card for OpenCode MCP grant changes landed too
+      (pure `opencodeMcpGrantSig` in `opencodeMcp.ts`, tracked in
+      `connectorPlans` like Claude's — grants apply on next respawn).
+      Drive-by fix from the probe: the API lists messages newest
+      first, and `extractAssistantText` now scores by `time.created`.
+      Evidence: `docs/opencode-phase10-evidence.md`. Unit tests: new
+      `test/opencode-ui.test.cjs` (15 tests); `npm run typecheck` green
+      (node + web); targeted re-run of the 14 affected files 258 pass,
+      0 fail, 3 pre-existing platform skips. Live acceptance, real
+      `opencode serve` 2.2.7 + stub provider (harness
+      `/tmp/oc10/run-acceptance.cjs`): **PASS, all four** — resume
+      across a serve restart (old session still answers, bogus id
+      404s), newest reply wins, feed over live messages (6 entries:
+      prompt → read → shell → reply → prompt → reply), house rule in
+      the generated files (OpenCode member's `hive-protocol.md` in
+      OpenCode wording, Claude god's prompt unchanged). Full suite
+      2026-12-09: 4596 tests, 4577 pass, 19 fail — 16 the known
+      environmental set (9 local-git shim, 2 dock-scroll, 1 case-study
+      screen as root without `--no-sandbox`, 1 deep-path, 1 index-write,
+      1 secrets-file, 1 timed-out PATH capture) and 3 real: two no-dash
+      violations in new Phase 10 strings and a stale add-business
+      wizard pin from Phase 5, all fixed after the run (targeted re-run
+      of the 7 affected files 59/59 pass. Second full run after
+      the fixes: 4596 tests, 4580 pass, 16 fail, all 16 the known
+      environmental set — see evidence §4).
+      Still unverified: real Qwen4/vLLM on Ricardo's machine or a Mac;
+      a real model calling tools end to end; the clicked Work tab /
+      Settings in the built app (not exercised headless); the Settings
+      default-model picker and Claude plan-price row stay Claude-shaped
+      (follow-ups, not regressions); the wizard Ready step stays
+      Claude-only by design (Phase 5).
 - [ ] Phase 11 — full test parity (unit + smoke + load)
 - [ ] Phase 12 — rollout/docs
 
-## What is NOT done (Phases 10–12)
+## What is NOT done (Phases 11–12)
 
-UI changes beyond setup/engine lists, full test parity, rollout/docs. See
-`docs/designs/opencode.md`.
+Full test parity, rollout/docs. See `docs/designs/opencode.md`.

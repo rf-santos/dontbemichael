@@ -6,6 +6,7 @@ import { PixelBadge } from './PixelBadge';
 import { PixelButton } from './PixelButton';
 import { SpritePortrait } from './SpritePortrait';
 import { PtyTerminalView } from './PtyTerminalView';
+import { OpencodeSessionStream } from './OpencodeSessionStream';
 import { MessageQueueComposer } from './MessageQueueComposer';
 import { ProfileTab } from './ProfileTab';
 import { MemoryNotes, memorySummary } from './MemoryNotes';
@@ -186,20 +187,29 @@ export function CommandCenterPanel({ agent }: { agent: Agent }) {
         {tab === 'terminal' && (
           agent.ptyId ? (
             <>
-              <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-                <PtyTerminalView
-                  key={terminalInstanceKey(agent.ptyId, agent.terminalGeneration)}
-                  ptyId={agent.ptyId}
-                  onStreamData={onPtyStream}
-                  onUserPrompt={(t) => {
-                    updateAgent(agent.id, { lastPrompt: t });
-                    if (t.trim().toLowerCase() === '/clear') {
-                      updateAgent(agent.id, { contextTokens: 0, contextLimit: undefined, progress: 0 });
-                    }
-                  }}
-                  embedded
-                />
-              </div>
+              {/* An OpenCode god's PTY runs `opencode serve`, so its terminal
+                  is a server log: the Work tab shows the session event
+                  stream instead (Phase 10). Other engines keep the PTY. */}
+              {inferAgentProvider(agent.command, agent.provider) === 'opencode' ? (
+                <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+                  <OpencodeSessionStream agentId={agent.id} />
+                </div>
+              ) : (
+                <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+                  <PtyTerminalView
+                    key={terminalInstanceKey(agent.ptyId, agent.terminalGeneration)}
+                    ptyId={agent.ptyId}
+                    onStreamData={onPtyStream}
+                    onUserPrompt={(t) => {
+                      updateAgent(agent.id, { lastPrompt: t });
+                      if (t.trim().toLowerCase() === '/clear') {
+                        updateAgent(agent.id, { contextTokens: 0, contextLimit: undefined, progress: 0 });
+                      }
+                    }}
+                    embedded
+                  />
+                </div>
+              )}
               <MessageQueueComposer agent={agent} />
             </>
           ) : (
@@ -310,9 +320,10 @@ function FloorTab({ seed, embedded = false }: { seed: { text: string; seq: numbe
     if (seed.seq > 0) setDispatchText(seed.text);
   }, [seed.seq, seed.text]);
 
-  // Restart an agent's PTY in place. `resume:true` reattaches its prior Claude
-  // conversation (`--resume <sessionId>`, resolved in the main process from the
-  // hive registry by agent id) — this is "Restart & Continue": a clean re-draw
+  // Restart an agent's PTY in place. `resume:true` reattaches its prior
+  // conversation — Claude's `--resume <sessionId>`, or OpenCode's serve
+  // session id (resolved in the main process from the hive registry by
+  // agent id) — this is "Restart & Continue": a clean re-draw
   // of the TUI in a fresh process WITHOUT losing the thread, which is the escape
   // hatch for a corrupted/garbled terminal (e.g. xterm reflow after dragging the
   // window between displays of different sizes). With `resume` unset it's the
@@ -361,6 +372,8 @@ function FloorTab({ seed, embedded = false }: { seed: { text: string; seq: numbe
           giveUpOnResume('No recorded session ID; current process was left running.');
         } else if (provider === 'claude' && !(await window.cth.resolveSessionCwd(resumeSessionId))) {
           giveUpOnResume('Session transcript not found; current process was left running.');
+        } else if (provider === 'opencode' && !(await window.cth.opencodeSessionExists(a.id, resumeSessionId))) {
+          giveUpOnResume('Session not found on the OpenCode server; current process was left running.');
         }
       }
       // Capture the live grid before replacing anything. Restart & Continue
@@ -770,10 +783,11 @@ function FloorTab({ seed, embedded = false }: { seed: { text: string; seq: numbe
                   : t('commandCenter.modelRestarts', { provider: agentPreset.label })}
               </span>
               {/* Restart & Continue — kill + respawn keeping the SAME model and
-                  resuming the prior conversation (--resume). Use this to redraw a
+                  resuming the prior conversation (Claude's `--resume`, or
+                  OpenCode's serve session id). Use this to redraw a
                   garbled TUI (e.g. after dragging the window across displays)
                   without losing the thread. */}
-              {(agentProvider === 'claude' || agentPreset.resumeFlag || agentPreset.resumeSubcommand) && <>
+              {(agentProvider === 'claude' || agentPreset.resumeFlag || agentPreset.resumeSubcommand || agentPreset.resumeViaSession) && <>
                 <span style={{ flex: 1 }} />
                 <PixelButton
                   variant="secondary"

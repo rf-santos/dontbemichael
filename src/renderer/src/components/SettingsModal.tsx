@@ -27,6 +27,7 @@ import { CompanyProfileSettings, type CompanyProfileDraft } from './CompanyProfi
 import { cityLine, cleanCompanyProfile, mergeEditedProfile } from '@shared/companyProfile';
 import { SetupPanel } from './SetupPanel';
 import { ClaudeSignInSettings } from './ClaudeSignInSettings';
+import { OpencodeSettings } from './OpencodeSettings';
 import { Icon } from './Icon';
 import { IntegrationsRegistry } from './IntegrationsRegistry';
 
@@ -873,6 +874,13 @@ export function SettingsModal({ config, onClose, initialSection, place }: Settin
                   {activeSection === 'Agents' && (
                     <>
                       <ClaudeSignInSettings />
+                      {/* The OpenCode counterpart: provider, model and server
+                          port for the members that run on it (Phase 10). The
+                          Claude card above hides itself for an OpenCode
+                          office; this one hides itself when nobody runs on
+                          OpenCode, so an office shows exactly the engine
+                          rows it has. */}
+                      <OpencodeSettings />
 
                       <div style={group}>
                         <h3 style={groupName}>

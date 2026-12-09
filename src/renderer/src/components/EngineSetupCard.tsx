@@ -9,10 +9,10 @@ import { GetMichaelReady } from './GetMichaelReady';
 
 /**
  * Michael can't start yet (docs/designs/get-michael-ready.md): on Ask me while
- * Claude Code is missing or signed out, so an owner who chose Set up later, or
- * whose Claude went away, is never left with an office that silently does
+ * the engine is missing or signed out, so an owner who chose Set up later, or
+ * whose engine went away, is never left with an office that silently does
  * nothing. It opens the same Get Michael ready rows as setup's last step. The
- * team restarts when Claude turns ready, however that happens (useHive), not
+ * team restarts when the engine turns ready, however that happens (useHive), not
  * from this card.
  */
 export function EngineSetupCard({ status }: { status: EngineSetupStatus | null }) {

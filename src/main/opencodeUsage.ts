@@ -202,6 +202,28 @@ export function opencodeUsageFromSessionRow(row: OpencodeSessionRow): AgentUsage
   return usage;
 }
 
+/** Whether a session id still has a row in the server's database — the
+ *  resume check for OpenCode (Phase 10): the watcher reuses the recorded
+ *  id on respawn, so the spawn path only claims a resume when the row is
+ *  still there, exactly as Claude's resume checks its transcript first.
+ *  False when the database or the session isn't there or can't be read —
+ *  never throws into the caller. */
+export function opencodeSessionExists(dataDir: string, sessionId: string, opts: ReadOpencodeUsageOptions = {}): boolean {
+  try {
+    if (!sessionId || !VALID_SESSION_ID.test(sessionId)) return false;
+    const file = opencodeDbFile(dataDir);
+    if (!existsSync(file)) return false;
+    const db = openDb(file, opts);
+    try {
+      return db.session(sessionId) !== null;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** Cumulative usage of one OpenCode session, priced by its model. Zeros
  *  when the database or the session isn't there (yet) or can't be read —
  *  never throws into the caller (the ~30 s breaker/cost beat). */

@@ -325,7 +325,21 @@ export const CHANGES_COME_BACK_HOUSE_RULE = '10. When the owner asks for changes
  *  not suggest claude based git as we are supporting our own integration"). */
 export const CONNECTOR_LOOKUP_HOUSE_RULE = '11. When work needs an outside service the team can\'t reach (code on GitHub or git, a store, a CRM, accounting, a calendar and the like), or the owner says the business uses one, never ask the owner to do the work by hand as the first answer. A team member tells Michael which service and what for. Michael first checks the connectors the app lists for the team; if none fits, Michael asks Pete ("to": "research", "act": "query"), with the service name only, whether Claude has a connector for it and what it is called. If one exists, Michael puts one card on Needs you: connect it on the owner\'s Claude account (claude.ai, Settings, Connectors), then turn it on in the app (Settings, Connections) and give it to the member on their Access tab, naming the member and what it is for. Only when no connector exists, or Pete is off, does the card offer a way by hand, and it says why. GitHub is the exception: the app has its own GitHub integration, so Michael skips Pete and the card asks the owner to add GitHub with a token in the app (Settings, Connections, Integrations) and give it to the member on their Access tab, with the repos and their modes. Never suggest Claude\'s GitHub connector.';
 
+/** Rule 11 for an office that runs on OpenCode (Phase 10): the same
+ *  connector-first rule, but an OpenCode agent has no Claude account, so
+ *  it must never point the owner at one — a connector on the owner's
+ *  Claude account would not reach this team at all (Phase 9: OpenCode
+ *  gets only the app's own MCP servers and granted integrations, never a
+ *  Claude-account connector). The lookup is over the app's own
+ *  integrations instead, and the card asks the owner to add one in the
+ *  app. GitHub keeps its exception: the app's own token integration. */
+export const CONNECTOR_LOOKUP_HOUSE_RULE_OPENCODE = '11. When work needs an outside service the team can\'t reach (code on GitHub or git, a store, a CRM, accounting, a calendar and the like), or the owner says the business uses one, never ask the owner to do the work by hand as the first answer. A team member tells Michael which service and what for. Michael first checks the integrations the app lists for the team; if none fits, Michael asks Pete ("to": "research", "act": "query"), with the service name only, whether there is an integration the app can add for it and what it is called. If one exists, Michael puts one card on Needs you: add it in the app (Settings, Connections, Integrations) and give it to the member on their Access tab, naming the member and what it is for. Only when no integration exists, or Pete is off, does the card offer a way by hand, and it says why. GitHub is the exception: the app has its own GitHub integration, so Michael skips Pete and the card asks the owner to add GitHub with a token in the app (Settings, Connections, Integrations) and give it to the member on their Access tab, with the repos and their modes. Never suggest a Claude connector: this office runs on OpenCode, which has no Claude account, so a connector on the owner\'s Claude account would not reach this team.';
+
 export const OFFICE_HOUSE_RULES = `${HOUSE_RULES}\n${RESEARCH_HOUSE_RULE}\n${CHANGES_COME_BACK_HOUSE_RULE}\n${CONNECTOR_LOOKUP_HOUSE_RULE}`;
+
+/** Every office's house rules for an OpenCode office: rules 1–10 as
+ *  above, rule 11 in its OpenCode wording. */
+export const OFFICE_HOUSE_RULES_OPENCODE = `${HOUSE_RULES}\n${RESEARCH_HOUSE_RULE}\n${CHANGES_COME_BACK_HOUSE_RULE}\n${CONNECTOR_LOOKUP_HOUSE_RULE_OPENCODE}`;
 
 
 /**
@@ -905,8 +919,13 @@ export class HiveManager {
   private researchNameSource: () => unknown = () => undefined;
   setResearchName(fn: () => unknown): void { this.researchNameSource = fn; this.researchNameMemo = null; }
   /** Every office's house rules, rule 9 included, with the Research agent's
-   *  current name (owner, ship 2 D16: the internet rule is the same in every office). */
-  houseRules(): string { return researchText(OFFICE_HOUSE_RULES, this.researchName()); }
+   *  current name (owner, ship 2 D16: the internet rule is the same in every office).
+   *  An OpenCode office gets rule 11 in its OpenCode wording (Phase 10):
+   *  the Claude-account wording would point an OpenCode team at a
+   *  connector that cannot reach it. */
+  houseRules(provider?: AgentProvider): string {
+    return researchText(provider === 'opencode' ? OFFICE_HOUSE_RULES_OPENCODE : OFFICE_HOUSE_RULES, this.researchName());
+  }
 
   /** Main's handler for an agent's schedule request (a message to "scheduler"
    *  with a `schedule` object). It records a request for the owner and returns
@@ -2485,7 +2504,7 @@ export class HiveManager {
       return [
         researchInstructions(business ?? {}, godNameForPrompt || 'Michael', paths, this.researchName()),
         '',
-        this.houseRules(),
+        this.houseRules(meta.provider),
         '',
         `Your memory: the app gives you your memory index at the start of each session; procedure files it names are in ${inDir('memory')}. When you finish a question, add at most three short notes to ${inDir('memory', 'inbox.md')}, only for things you would otherwise look up again: a good source for a kind of question, with the date you checked it. Save nothing a teammate told you about the business.`
       ].join('\n');
@@ -2506,7 +2525,7 @@ export class HiveManager {
           ? michaelInstructions(meta.name, b, paths)
           : teamMemberInstructions(meta.name, roleTitle, godNameForPrompt || 'Michael', b, paths),
         '',
-        this.houseRules(),
+        this.houseRules(meta.provider),
         '',
         folderLine,
         memoryRule(inDir('memory', 'inbox.md'), inDir('memory')),
@@ -2520,7 +2539,7 @@ export class HiveManager {
       `You are "${meta.name}" (${meta.id}), an autonomous agent in a collaborating hive of AI agents.`,
       `Your private workspace is ${dir}. The shared hive is ${root}. Full protocol: ${inRoot('PROTOCOL.md')}.`,
       '',
-      this.houseRules(),
+      this.houseRules(meta.provider),
       '',
       'HIVE PROTOCOL — follow it every task:',
       `1. At the START of a task, read EVERY file in ${inDir('inbox')} (messages other agents sent you). After handling an inbox message, move that file by its own name into ${inDir('inbox', '.done')}, never the inbox with a wildcard.`,
@@ -3737,7 +3756,7 @@ export class HiveManager {
     const file = join(privateRoot(home), 'house-rules-seen.json');
     let seenAll: Record<string, string[]> = {};
     try { seenAll = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string[]>; } catch { /* first start */ }
-    const { tell, keys } = houseRulesToTell(this.houseRules(), Array.isArray(seenAll[agentId]) ? seenAll[agentId] : undefined, resumed);
+    const { tell, keys } = houseRulesToTell(this.houseRules(agent.provider), Array.isArray(seenAll[agentId]) ? seenAll[agentId] : undefined, resumed);
     if (tell.length) {
       try {
         const msg = this.send({ to: agentId, act: 'inform', subject: HOUSE_RULES_CHANGED_SUBJECT, body: houseRulesNoticeBody(tell) }, 'human');

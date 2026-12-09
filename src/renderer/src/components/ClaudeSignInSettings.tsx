@@ -11,11 +11,15 @@ import { InfoTip } from './InfoTip';
  * before skips the wizard, so without this a stop card was the only place that
  * showed it. Shown once Claude Code is here and in use: a missing Claude has
  * its own Needs you card, and opening Settings never starts an install.
+ * An OpenCode office has no Claude sign-in at all (Phase 10): when the
+ * engine status is for OpenCode — the god runs on it and no Claude member
+ * is blocked — this stays hidden, and OpencodeSettings shows instead.
  */
 export function ClaudeSignInSettings() {
   const { t } = useTranslation();
   const { engineSetup } = useNeedsYou();
   if (!engineSetup?.applies || !engineSetup.installed) return null;
+  if (engineSetup.provider === 'opencode') return null;
   return (
     <div data-claude-sign-in="" style={group}>
       <h3 style={{ ...groupName, display: 'flex', gap: 6, alignItems: 'center' }}>

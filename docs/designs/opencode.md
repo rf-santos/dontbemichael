@@ -148,8 +148,30 @@ written before these were fixed.
   credential for them. Research stays the only agent with webfetch/websearch
   allowed, the trust layer has no engine branch, and a `.mcp.json` in the
   server's cwd is not loaded in serve mode, so it is no way around the
-  allowlist. Still unverified: a real model calling an MCP tool end to end,
-  and no restart-needed card for OpenCode MCP grant changes yet.
+  allowlist. Still unverified: a real model calling an MCP tool end to end.
+  **Phase 10 landed the restart-needed card (2026-12-09, see
+  `docs/opencode-phase10-evidence.md`)**: `opencodeMcpGrantSig` builds
+  the restart sig from the grant inputs, so a grant change after spawn
+  asks for a restart to apply it through the existing card.
+- No UI changes beyond setup/engine lists (Phase 10) — the engine
+  picker, model selector and resume button already surfaced OpenCode
+  through `BUILD_ENGINES`; the Work tab showed a serve PTY log, and
+  the connector-lookup house rule still named the Claude account.
+  **Done 2026-12-09, see `docs/opencode-phase10-evidence.md`**:
+  resume is the serve session id (`resumeViaSession`, claimed only
+  when the row is still in `opencode.db`); the Work tab shows the
+  session event stream (prompts, replies, tool calls with file/command)
+  from the serve API instead of the PTY for OpenCode agents, PTY kept
+  for Claude/Codex/Gemini; `OpencodeSettings` (provider / model /
+  server port) joins Settings > Agents and the Claude sign-in card
+  hides for OpenCode offices; rule 11 has an OpenCode wording that
+  never points at the Claude account. The probe also corrected two
+  client facts: the API lists messages newest first (the docstring
+  said newest last), and `extractAssistantText` now scores by
+  `time.created`. Still unverified: the clicked Work tab / Settings in
+  the built app, a real model calling tools end to end, and the
+  Settings default-model picker stays Claude-shaped (it stores a
+  Claude id by design, migrated at spawn).
 - No memory/skills/reset for OpenCode (Phase 7) — skills were copied only
   to `.claude/skills/` and the reset only cleared Claude history.
   **Done 2026-12-09, see `docs/opencode-phase7-evidence.md`**: skills
@@ -201,8 +223,18 @@ written before these were fixed.
 - `src/main/opencodeConfig.ts` — `opencode.json` / agent files / ports.
 - `src/main/opencodeMcp.ts` — Phase 9: the per-agent `mcp` block
   (allowlist) for `opencode.json`, merged after the spawn's broker grant.
+  Phase 10: `opencodeMcpGrantSig`, the restart sig for grant changes.
 - `src/main/opencodeServer.ts` — serve lifecycle + HTTP client.
 - `src/main/hive.ts` — `ensureAgent()` OpenCode branch.
+- `src/shared/opencodeSessionFeed.ts` — Phase 10: the session event
+  stream view model (serve API messages → feed entries).
+- `src/renderer/src/components/OpencodeSessionStream.tsx` — Phase 10:
+  the Work tab's session stream view for OpenCode agents.
+- `src/renderer/src/components/OpencodeSettings.tsx` — Phase 10:
+  Settings > Agents, provider / model / server port.
+- `test/opencode-ui.test.cjs` — Phase 10: preset resume, feed mapper
+  on the probed fixture, session-exists check, grant sig, house-rule
+  variant, extractor ordering, wiring pins.
 - `test/opencode.test.cjs` — preset, config generation, folder translation,
   server client (against a local stub HTTP server).
 - `test/opencode-mcp.test.cjs` — Phase 9: MCP block generation / allowlist /

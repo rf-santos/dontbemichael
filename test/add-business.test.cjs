@@ -110,7 +110,7 @@ test('the wizard over the floor: the open office runs until Open the office, the
   // A free folder from the start; named after the business once it has a name.
   assert.match(wiz, /if \(add\) \{\s*void firstFreeHome\(\)\.then/);
   // The Ready step: the account choice, and no sign in wait for a different account.
-  assert.match(wiz, /\{step === 'ready' && add && \(\n\s*<ClaudeAccountChoice/);
+  assert.match(wiz, /\{step === 'ready' && add && isClaudeProvider\(godProvider\) && \(\n\s*<ClaudeAccountChoice/);
   assert.match(wiz, /\{step === 'ready' && !\(add && claudeLogin === 'own'\) && <GetMichaelReady/);
   assert.match(wiz, /role="radiogroup"/);
 

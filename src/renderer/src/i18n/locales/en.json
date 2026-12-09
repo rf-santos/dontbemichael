@@ -214,6 +214,16 @@
     "killConfirmSchedules": "Close {{name}}? {{name}} has {{count}} schedule on. It'll pause.",
     "killConfirmSchedulesPlural": "Close {{name}}? {{name}} has {{count}} schedules on. They'll pause."
   },
+  "opencodeStream": {
+    "checking": "Checking the session…",
+    "unavailable": "The session stream is not available right now.",
+    "noSession": "No session yet. This agent starts one when it comes on shift.",
+    "empty": "The session has not done anything yet.",
+    "session": "Session {{id}}…",
+    "working": "working…",
+    "done": "done",
+    "prompt": "Prompt:"
+  },
   "settingsHero": {
     "sponsoredBy": "Sponsored by",
     "visit": "visit",
@@ -296,6 +306,16 @@
     "claudeSignIn": {
       "title": "Claude sign in",
       "tip": "How your team on Claude signs in: your Claude account, on your Claude plan, or an Anthropic API key, billed to your Anthropic account."
+    },
+    "opencode": {
+      "title": "OpenCode",
+      "tip": "How this office runs on OpenCode: its model provider, the model, and the server each agent runs on.",
+      "provider": "Model provider",
+      "model": "Model",
+      "server": "Server",
+      "serverPort": "Port {{port}} on this computer (127.0.0.1 only)",
+      "noAgents": "No team member runs on OpenCode yet.",
+      "changeIn": "Change the engine or model for a team member on their card, or for {{godName}} in the Command Center."
     },
     "agentsModels": {
       "defaultModel": "Default agent model",
@@ -652,7 +672,7 @@
       "desc": "{{godName}} is your office manager. He reads your requests, breaks them into tasks, and hands them to the right team member. He runs the floor; you own the business. He runs on Claude Code. Pick which Claude model he uses.",
       "descOpencode": "{{godName}} is your office manager. He reads your requests, breaks them into tasks, and hands them to the right team member. He runs the floor; you own the business. He runs on OpenCode. Pick which model he uses.",
       "cliAgent": "<strong>Claude Code</strong>, made by Anthropic, is the AI that powers your office. It runs right here on this computer. <strong>Your manager</strong> is always on and runs your whole office. We recommend Opus 5.5, the newest model.",
-      "cliAgentOpencode": "<strong>OpenCode</strong> is the AI that powers your office. It runs your own model — local on this computer, or in the cloud — with no Claude subscription. <strong>Your manager</strong> is always on and runs your whole office. We recommend the local Qwen4 model.",
+      "cliAgentOpencode": "<strong>OpenCode</strong> is the AI that powers your office. It runs your own model, local on this computer or in the cloud, with no Claude subscription. <strong>Your manager</strong> is always on and runs your whole office. We recommend the local Qwen4 model.",
       "recommended": "Recommended",
       "workersOnly": "Workers only",
       "workersOnlyHint": "Can't drain hive mail yet, so it can't run your office. Still available when hiring workers.",
@@ -2115,10 +2135,10 @@
   "engineSetup": {
     "title": "Get {{godName}} ready",
     "info": "{{godName}} runs on Claude Code, on your Claude plan. You install it and sign in once on this computer.",
-    "infoOpencode": "{{godName}} runs on OpenCode, with your own model — local or in the cloud. No Claude sign-in needed.",
+    "infoOpencode": "{{godName}} runs on OpenCode, with your own model, local or in the cloud. No Claude sign in needed.",
     "claude": "Claude Code",
     "provider": "Provider",
-    "providerOpencode": "Your model provider — local or in the cloud. No Claude sign-in needed.",
+    "providerOpencode": "Your model provider, local or in the cloud. No Claude sign in needed.",
     "providerWaiting": "Waiting for OpenCode",
  "providerUnreachable": "The local model server isn't answering. Start it, then try again.",
  "providerUnconfigured": "No API key saved for this provider. Add it in Settings, then try again.",

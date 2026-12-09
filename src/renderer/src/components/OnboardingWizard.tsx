@@ -886,7 +886,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
                   <span>
                     <Trans i18nKey="onboarding.orchestrator.cliAgentOpencode" components={{ strong: <span style={{ color: 'var(--cth-ink-900)' }} /> }}>
                       <strong>OpenCode</strong> is the AI that powers your office. It runs your own
-                      model — local on this computer, or in the cloud — with no Claude subscription.
+                      model, local on this computer or in the cloud, with no Claude subscription.
                       <strong>Your manager</strong> is always on and runs your whole office. We recommend
                       the local Qwen4 model.
                     </Trans>

@@ -423,7 +423,9 @@ test('every office tells every agent the rule with the Research agent\'s current
   assert.doesNotMatch(prompt, /COMPANY KNOWLEDGE|MemPalace|secret plans|YOUR FOLDERS|tasks\.json/);
   assert.match(prompt, /^9\. Only Robin/m);
   // An office without a business folder gets rule 9 too (ship 2 D16).
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src/main/hive.ts'), 'utf8'), /this\.houseRules\(\),\n\s+'',\n\s+'HIVE PROTOCOL/);
+  // Phase 10: the call carries the agent's provider, so an OpenCode office
+  // gets rule 11 in its OpenCode wording instead of the Claude-account one.
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src/main/hive.ts'), 'utf8'), /this\.houseRules\(meta\.provider\),\n\s+'',\n\s+'HIVE PROTOCOL/);
 });
 
 const { makeTrustLayer } = loadTs('src/main/trustLayer.ts');

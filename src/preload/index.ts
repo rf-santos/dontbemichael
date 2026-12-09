@@ -1,4 +1,5 @@
 import type { StoppedMember } from '../shared/agentExit';
+import type { OpencodeSessionFeed } from '../shared/opencodeSessionFeed';
 import type { DegradedNotice } from '../shared/degradedNotices';
 import type { Period } from '../shared/teamPerformance';
 import type { FirstDayDetail, FirstDayRecord, FirstDayStep } from '../shared/firstDay';
@@ -830,6 +831,18 @@ const api = {
 
   // ─── Hive (multi-agent coordination) ─────────────────────────────────────
   hiveRegistry: (): Promise<HiveRegistry> => ipcRenderer.invoke('hive:registry'),
+  /** Whether an OpenCode agent's recorded session still has a row in the
+   *  server's database — the renderer's resume pre-check (Phase 10),
+   *  mirroring resolveSessionCwd for Claude. */
+  opencodeSessionExists: (agentId: string, sessionId: string): Promise<boolean> =>
+    ipcRenderer.invoke('opencode:sessionExists', agentId, sessionId),
+  /** An OpenCode agent's live session feed for its Work tab (Phase 10):
+   *  prompts, replies and tool calls from the serve API, not the PTY. */
+  opencodeSessionFeed: (agentId: string): Promise<OpencodeSessionFeed> =>
+    ipcRenderer.invoke('opencode:sessionFeed', agentId),
+  /** An OpenCode agent's deterministic serve port (Settings > Agents). */
+  opencodeServerPort: (agentId: string): Promise<number | null> =>
+    ipcRenderer.invoke('opencode:serverPort', agentId),
   /** Persist a hire/job role to hive registry.json + identity.md (no respawn). */
   hivePatchAgentRole: (id: string, role: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('hive:patchAgentRole', id, role),

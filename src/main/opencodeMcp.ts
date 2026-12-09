@@ -90,6 +90,37 @@ export interface OpencodeMcpInputs {
   mcpIntegrationIds: string[];
 }
 
+/** The grant inputs the restart sig is built from: the same four
+ *  capability predicates and owner-added MCP ids the block builder takes,
+ *  without the broker URL/token (the token is minted per spawn, so it can
+ *  never be part of a "would start differently" comparison). */
+export interface OpencodeMcpGrantInputs {
+  wantsMail: boolean;
+  wantsIntegrations: boolean;
+  wantsGit: boolean;
+  wantsWhatsApp: boolean;
+  mcpIntegrationIds: string[];
+}
+
+/**
+ * The restart sig for an OpenCode agent's MCP grants (Phase 10): what the
+ * agent would start with, as one comparable string. The spawn flow records
+ * it next to Claude's `connectorPlans` sig, and the same config watcher
+ * asks for a restart when it changes — grants apply on next respawn, so a
+ * grant change after spawn needs the same "restart to apply" card Claude
+ * gets (docs/designs/claude-connectors.md D2). Pure.
+ */
+export function opencodeMcpGrantSig(inputs: OpencodeMcpGrantInputs): string {
+  const flags = [
+    inputs.wantsMail ? 'mail' : '',
+    inputs.wantsIntegrations ? 'integrations' : '',
+    inputs.wantsGit ? 'git' : '',
+    inputs.wantsWhatsApp ? 'whatsapp' : ''
+  ].filter(Boolean).join(',');
+  const mcp = [...inputs.mcpIntegrationIds].filter(Boolean).sort().join(',');
+  return `${flags}#${mcp}`;
+}
+
 /**
  * The `mcp` block for one OpenCode agent. Fails closed: a local server
  * without its script path, or any entry without a broker URL/token, is

@@ -275,11 +275,14 @@ test('a change to an agent\'s connectors restarts it when idle, or at once with 
   assert.match(main, /liveWebContents\(\)\?\.send\('connectors:restartNeeded', \{ agentId: rec\.agentId \}\)/);
   // The plan the agent started with is the one recorded, so a change made
   // while it was starting still asks for a restart; signing in counts too.
-  assert.match(main, /const connectorPlan = opts\.hive && claudeProvider && !isResearch \? connectorStart\(readConfig\(\), opts\.hive\.id\) : undefined;/);
+  // Phase 10: an OpenCode agent records its MCP-grant sig the same way, so
+  // a grant change asks for a restart to apply it (the sig, not a plan).
+  assert.match(main, /const connectorPlan: \{ plan\?: SpawnConnectorPlan; sig: string \} \| undefined = opts\.hive && !isResearch/);
+  assert.match(main, /claudeProvider\n\s+\? connectorStart\(readConfig\(\), opts\.hive\.id\)\n\s+: provider === 'opencode'\n\s+\? opencodeConnectorStart\(readConfig\(\), opts\.hive\.id\)/);
   assert.match(main, /connectors: connectorPlan\?\.plan/);
   // A member whose injection failed never started (the test below), so every
   // recorded plan is one the agent really started with.
-  assert.match(main, /if \(res\.ok && opts\.hive\?\.id && connectorPlan\) connectorPlans\.set\(opts\.id, \{ agentId: opts\.hive\.id, sig: connectorPlan\.sig \}\);/, 'the plan it started with');
+  assert.match(main, /if \(res\.ok && opts\.hive\?\.id && connectorPlan\) connectorPlans\.set\(opts\.id, \{ agentId: opts\.hive\.id, sig: connectorPlan\.sig, provider \}\);/, 'the plan it started with');
   assert.match(main, /const signedIn = usableConnectors\(cfg, agentId, books\)\.map\(\(c\) => `\$\{c\.key\}:\$\{c\.status\}`\)/);
   assert.match(main, /connectorPlans\.delete\(id\);/);
   const hive = read('src/renderer/src/hooks/useHive.ts');

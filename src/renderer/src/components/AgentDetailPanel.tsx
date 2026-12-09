@@ -24,6 +24,8 @@ import { OneOnOneLine, OwnerViaMichaelBar } from './OwnerViaMichaelBar';
 import { PanelCard, PanelHeader } from '@/shell/PanelChrome';
 import { roleOf } from '@/scene/studio/layout';
 import { SilentPanelLine } from './SilentEngine';
+import { OpencodeSessionStream } from './OpencodeSessionStream';
+import { inferAgentProvider } from '@/store/config';
 import { fieldLabel } from './fieldText';
 
 export interface AgentDetailPanelProps {
@@ -146,23 +148,33 @@ export function AgentDetailPanel({ agent }: AgentDetailPanelProps) {
         {sidebarTab === 'terminal' && (
           isReal && agent.ptyId ? (
             <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-              <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-                <PtyTerminalView
-                  key={terminalInstanceKey(agent.ptyId, agent.terminalGeneration)}
-                  ptyId={agent.ptyId}
-                  onStreamData={onPtyStream}
-                  onUserPrompt={(t) => {
-                    updateAgent(agent.id, { lastPrompt: t });
-                    if (t.trim().toLowerCase() === '/clear') {
-                      updateAgent(agent.id, { contextTokens: 0, contextLimit: undefined, progress: 0 });
-                    }
-                  }}
-                  embedded
-                  // Team members take work from Michael; the owner types to
-                  // one only in 1:1 (docs/designs/owner-talks-via-michael.md).
-                  inputLocked={!agent.onHold}
-                />
-              </div>
+              {/* An OpenCode agent's PTY runs `opencode serve`, so its
+                  terminal is a server log, not the agent at work: the Work
+                  tab shows the session event stream instead (Phase 10).
+                  Other engines keep the PTY. */}
+              {inferAgentProvider(agent.command, agent.provider) === 'opencode' ? (
+                <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+                  <OpencodeSessionStream agentId={agent.id} />
+                </div>
+              ) : (
+                <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+                  <PtyTerminalView
+                    key={terminalInstanceKey(agent.ptyId, agent.terminalGeneration)}
+                    ptyId={agent.ptyId}
+                    onStreamData={onPtyStream}
+                    onUserPrompt={(t) => {
+                      updateAgent(agent.id, { lastPrompt: t });
+                      if (t.trim().toLowerCase() === '/clear') {
+                        updateAgent(agent.id, { contextTokens: 0, contextLimit: undefined, progress: 0 });
+                      }
+                    }}
+                    embedded
+                    // Team members take work from Michael; the owner types to
+                    // one only in 1:1 (docs/designs/owner-talks-via-michael.md).
+                    inputLocked={!agent.onHold}
+                  />
+                </div>
+              )}
               {agent.onHold ? <><OneOnOneLine agent={agent} /><MessageQueueComposer agent={agent} /></> : <OwnerViaMichaelBar agent={agent} />}
             </div>
           ) : (

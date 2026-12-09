@@ -163,7 +163,9 @@ export class OpencodeClient {
     return unwrap(await res.json());
   }
 
-  /** The session's messages, newest last (the API returns them in order). */
+  /** The session's messages, newest first (the 2.2.7 API returns them in
+   *  reverse-chronological order — probed live, Phase 10: `time.created`
+   *  descends down the array). */
   async listSessionMessages(id: string): Promise<unknown[]> {
     const res = await this.get(OPENCODE_API.messages(id));
     if (!res.ok) throw new Error(`opencode list messages failed: HTTP ${res.status}`);
@@ -226,10 +228,18 @@ export class OpencodeClient {
  * `content: [{type: 'text', text: '...'}]`; anything else (tool calls,
  * compaction notes, idle markers) is skipped. Returns '' when the session
  * has no assistant text yet.
+ *
+ * Order: the 2.2.7 API returns messages NEWEST FIRST (probed live, Phase
+ * 10), so "latest" is by `time.created` when the messages carry one; a
+ * list without times falls back to array order (last text wins), which is
+ * what the old stub-shaped lists do. Taking the last text in array order
+ * unconditionally returned the OLDEST turn once a session had two.
  */
 export function extractAssistantText(messages: unknown[]): string {
   let latest = '';
-  for (const m of messages) {
+  let latestScore = -Infinity;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
     if (!m || typeof m !== 'object') continue;
     const msg = m as Record<string, unknown>;
     if (msg.type !== 'assistant') continue;
@@ -239,7 +249,16 @@ export function extractAssistantText(messages: unknown[]): string {
       .filter((c) => c.type === 'text' && typeof c.text === 'string')
       .map((c) => c.text as string)
       .join('');
-    if (text) latest = text;
+    if (!text) continue;
+    const time = msg.time && typeof msg.time === 'object'
+      ? (msg.time as Record<string, unknown>).created : undefined;
+    // A timed message scores by its clock; an untimed one by its place in
+    // the list, so a timeless list still reads last-wins.
+    const score = typeof time === 'number' && Number.isFinite(time) ? time : i;
+    if (score >= latestScore) {
+      latest = text;
+      latestScore = score;
+    }
   }
   return latest;
 }

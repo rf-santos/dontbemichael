@@ -138,6 +138,13 @@ export interface AgentProviderPreset {
    *  flag is not appended). Defaults to the auto flag's own leading token. */
   autoStanceTokens?: string[];
   resumeSubcommand?: string; // CLIs that resume via a subcommand instead of a flag (Codex: `codex resume [OPTIONS] [SESSION_ID]`)
+  /** Resume is by a server-side session id, not a CLI flag or subcommand:
+   *  OpenCode reuses the recorded `ses_...` id through the serve API when
+   *  the server comes back (docs/designs/opencode.md §5). The spawn path
+   *  claims the resume when the id is still recorded (see
+   *  `opencodeSessionExists`); the watcher reuses it on its first beat.
+   *  The readiness bar counts this like a flag. */
+  resumeViaSession?: boolean;
   /** How the agent's identity and rules are delivered so they survive compaction and resume (#298). */
   instructionsDelivery?: InstructionsDelivery;
   /** How the hive seed prompt reaches an engine that takes neither a flag nor
@@ -296,8 +303,11 @@ export const AGENT_PROVIDER_PRESETS: AgentProviderPreset[] = [
     // effort (docs/designs/opencode.md). Advisory + user-overridable.
     recommendedOrchestratorModel: 'local/qwen4-opencode',
     // Resume is via the serve API session id (`ses_...`, stored in the
-    // registry), not a CLI flag — hence no resumeFlag/resumeSubcommand.
+    // registry), not a CLI flag — hence no resumeFlag/resumeSubcommand,
+    // and `resumeViaSession: true` below, which is what the spawn path
+    // and the renderer's Restart & Continue button key on.
     resumeFlag: undefined,
+    resumeViaSession: true,
     // Pinned: the Qwen4 adapter previews were evaluated on 2.2.7, and the
     // 2.x server API is experimental. Do not float this.
     installCommand: 'npm install -g @opencode/cli@2.2.7',

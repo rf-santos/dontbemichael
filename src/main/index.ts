@@ -4,7 +4,7 @@ import { cutText } from '../shared/cutText';
 import { MAX_NAMES } from '../shared/askFiles';
 import { copyableLink, DEFAULT_COPY_LINK_LABEL, menuLabel } from '../shared/linkMenu';
 import { readCodexContext } from './codexUsage';
-import { readOpencodeContext } from './opencodeUsage';
+import { opencodeSessionExists, readOpencodeContext } from './opencodeUsage';
 import { execFile, spawn } from 'node:child_process';
 import {
   rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync,
@@ -156,8 +156,9 @@ import { WorkerWakeWatchdog, type WorkerWakeFacts } from './workerWake';
 import { OpencodeClient } from './opencodeServer';
 import { OpencodeWatcher } from './opencodeWatcher';
 import { mergeOpencodeMcp, opencodeServerPort } from './opencodeConfig';
-import { opencodeMcpBlock } from './opencodeMcp';
+import { opencodeMcpBlock, opencodeMcpGrantSig } from './opencodeMcp';
 import { inboxNudgeText } from '../shared/hiveNudge';
+import { opencodeSessionFeedEntries, type OpencodeSessionFeed } from '../shared/opencodeSessionFeed';
 import { resolveGodName } from '../shared/godIdentity';
 import { SHOW_DELIVERY_SWITCH, SHOW_LOCAL_GIT, SHOW_MAILBOXES, SHOW_WHATSAPP } from '../shared/buildFeatures';
 import { hasWhatsAppTools, secretRefForWhatsApp, whatsappChatLink, whatsappHolder, windowOpen } from '../shared/whatsapp';
@@ -3806,7 +3807,19 @@ async function spawnAgentCore(opts: AgentSpawnOptions, owner: Electron.WebConten
     opts.cwd = desk;
     if (opts.hive) opts.hive = { ...opts.hive, cwd: desk };
   }
-  const connectorPlan = opts.hive && claudeProvider && !isResearch ? connectorStart(readConfig(), opts.hive.id) : undefined;
+  // The restart sig is recorded for Claude AND OpenCode (Phase 10): an
+  // OpenCode agent's MCP grants apply on next respawn, so a grant change
+  // after spawn needs the same restart-to-apply card Claude gets
+  // (docs/designs/claude-connectors.md D2). Codex/Gemini have no
+  // equivalent grant mechanism here. Only Claude carries a `plan` (its
+  // spawn args); OpenCode carries the sig alone.
+  const connectorPlan: { plan?: SpawnConnectorPlan; sig: string } | undefined = opts.hive && !isResearch
+    ? claudeProvider
+      ? connectorStart(readConfig(), opts.hive.id)
+      : provider === 'opencode'
+        ? opencodeConnectorStart(readConfig(), opts.hive.id)
+        : undefined
+    : undefined;
   // An office agent's Claude session keeps its scratch files and command
   // output in its own folder, never in the shared /tmp that Research's shell
   // can read (ship review D6.1): Research's in its desk, everyone else's under
@@ -4086,7 +4099,8 @@ async function spawnAgentCore(opts: AgentSpawnOptions, owner: Electron.WebConten
     opts.args = args;
   }
   // Idempotent session resume on respawn (#6.6a) — provider-aware: Claude and
-  // Gemini `--resume <sid>`, Codex `resume <sid>`.
+  // Gemini `--resume <sid>`, Codex `resume <sid>`, OpenCode the serve API
+  // session id (no CLI flag at all).
   // The recorded session id comes from hook payloads, so
   // a restored worker continues its prior CLI session. Only when requested AND a
   // prior id exists for this agent.
@@ -4131,6 +4145,29 @@ async function spawnAgentCore(opts: AgentSpawnOptions, owner: Electron.WebConten
         // You are \"Dev2\"…") and the id as the prompt.
         if (args[0] !== rsub) { opts.args = [rsub, sid, ...args]; didResume = true; }
         console.log('[resume] codex resume', sid, 'in', ownerHome);
+      }
+    } else if (sid && preset.resumeViaSession) {
+      // Session-id form (OpenCode, Phase 10): there is NO CLI flag — the
+      // watcher reuses the recorded `ses_...` id on its first beat (the
+      // session lives in the server's opencode.db and survives serve
+      // restarts, Phase 3), so the respawn continues the thread with
+      // nothing in argv. Only claim the resume when the row is still in
+      // the database (opencodeSessionExists), the same presence check
+      // Claude's transcript seeding does: a stale id starts fresh, and a
+      // typed id that is not there is reported, not silently resumed.
+      // A typed id (Add Agent's resume field) is recorded first, so the
+      // watcher reuses THAT session instead of the agent's own last one;
+      // recordSession refuses another member's session (first claim wins).
+      const home = hive.opencodeHome(opts.hive.id);
+      if (!home || !opencodeSessionExists(home, sid)) {
+        console.warn(`[resume] opencode session "${sid}" not found in opencode.db — starting fresh`);
+        if (typedSid) resumeNotFound = true;
+      } else {
+        if (typedSid) {
+          try { hive.recordSession(opts.hive.id, sid); } catch { /* best-effort */ }
+        }
+        didResume = true;
+        console.log('[resume] opencode session', sid, 'for', opts.hive.id);
       }
     }
   }
@@ -4280,7 +4317,7 @@ async function spawnAgentCore(opts: AgentSpawnOptions, owner: Electron.WebConten
   }
   const res = ptyManager.spawn(opts, owner);
   // What its connectors were at start, so a later change can restart it (D2).
-  if (res.ok && opts.hive?.id && connectorPlan) connectorPlans.set(opts.id, { agentId: opts.hive.id, sig: connectorPlan.sig });
+  if (res.ok && opts.hive?.id && connectorPlan) connectorPlans.set(opts.id, { agentId: opts.hive.id, sig: connectorPlan.sig, provider });
   // Record the Claude Code version this agent starts on, only once its terminal
   // is really running: a failed spawn must not count as an agent to upgrade.
   if (res.ok && opts.hive?.id && claudeProvider) {
@@ -5500,7 +5537,7 @@ function connectorsUpgradeCard(keys: string[]): void {
 /** What each running agent started with, by terminal: its connector plan. A
  *  config change that would start it differently asks the renderer to restart
  *  it when idle (D2), resuming its thread; the hook enforces the change until then. */
-const connectorPlans = new Map<string, { agentId: string; sig: string; told?: string }>();
+const connectorPlans = new Map<string, { agentId: string; sig: string; told?: string; provider?: AgentProvider }>();
 /** What an agent would start with: its plan, plus whether each connector it
  *  uses is signed in (Claude loads no tools for one that needs sign in, so
  *  signing in later needs a restart too). */
@@ -5512,9 +5549,36 @@ function connectorStart(cfg: HarnessConfig, agentId: string): { plan: SpawnConne
   const mcp = mcpIntegrationsFor(cfg, agentId, integrations.listRecordsRedacted()).join(',');
   return { plan, sig: `${plan.strip ? 'strip' : [...plan.deny].sort().join('|')}#${signedIn}#${mcp}` };
 }
+/** The OpenCode half of the restart sig (Phase 10): what an OpenCode agent's
+ *  `mcp` block would be built from — the same capability predicates the
+ *  spawn flow merges into `opencode.json` (Phase 9). A grant change after
+ *  spawn changes this sig, so the same config watcher asks for a restart
+ *  to apply it; the per-spawn broker token is deliberately not in it (it
+ *  rotates every spawn). Workers get no block, but their sig is tracked
+ *  like Claude's — the restart is the mechanism that applies a grant, and
+ *  the watcher is provider-blind. */
+function opencodeConnectorStart(cfg: HarnessConfig, agentId: string): { sig: string } {
+  const records = integrations.listRecordsRedacted();
+  return {
+    sig: opencodeMcpGrantSig({
+      wantsMail: SHOW_MAILBOXES && hasMailTools(cfg.agentCapabilities?.[agentId]),
+      wantsIntegrations: hasIntegrationTools(cfg, agentId)
+        && Object.keys(cfg.agentCapabilities?.[agentId]?.integrations ?? {}).some((id) => records.find((r) => r.id === id)?.kind !== 'mcp'),
+      wantsGit: wantsLocalGit(agentId),
+      wantsWhatsApp: SHOW_WHATSAPP && hasWhatsAppTools(cfg.agentCapabilities?.[agentId]),
+      mcpIntegrationIds: mcpIntegrationsFor(cfg, agentId, records)
+    })
+  };
+}
+/** The restart sig for whatever engine an agent runs on. */
+function connectorSigFor(cfg: HarnessConfig, agentId: string, provider?: AgentProvider): string {
+  return provider === 'opencode'
+    ? opencodeConnectorStart(cfg, agentId).sig
+    : connectorStart(cfg, agentId).sig;
+}
 onConfigWritten((cfg) => {
   for (const rec of connectorPlans.values()) {
-    const { sig } = connectorStart(cfg, rec.agentId);
+    const sig = connectorSigFor(cfg, rec.agentId, rec.provider);
     if (sig === rec.sig) { rec.told = undefined; continue; }
     if (rec.told === sig) continue;
     rec.told = sig;
@@ -5536,7 +5600,7 @@ ipcMain.handle('connectors:reading', () => connectorsRead !== null);
  *  missed the restartNeeded push (it opened late or reloaded). */
 ipcMain.handle('connectors:pendingRestarts', () => {
   const cfg = readConfig();
-  return [...new Set([...connectorPlans.values()].filter((rec) => connectorStart(cfg, rec.agentId).sig !== rec.sig).map((rec) => rec.agentId))];
+  return [...new Set([...connectorPlans.values()].filter((rec) => connectorSigFor(cfg, rec.agentId, rec.provider) !== rec.sig).map((rec) => rec.agentId))];
 });
 /** The owner's switch for one connector (QuickBooks keeps quickbooksClaude). */
 ipcMain.handle('connectors:setOn', (_evt, key: unknown, on: unknown) => {
@@ -6826,6 +6890,48 @@ ipcMain.handle('hive:agentContext', (_evt, agentId: unknown) => {
   const tp = hookServer.transcriptPath(agentId);
   if (!tp) return null;
   return { tokens: readContextTokens(tp) ?? 0 };
+});
+
+// ─── IPC: OpenCode session feed (Phase 10) ──────────────────────────────────
+// The Work tab for an OpenCode agent shows the session's event stream, not
+// its serve PTY (see shared/opencodeSessionFeed.ts). Polled by the
+// renderer every couple of seconds while the tab is open.
+ipcMain.handle('opencode:sessionExists', (_evt, agentId: unknown, sessionId: unknown) => {
+  if (typeof agentId !== 'string' || typeof sessionId !== 'string') return false;
+  const home = hive.opencodeHome(agentId);
+  return home ? opencodeSessionExists(home, sessionId) : false;
+});
+
+/** An OpenCode agent's deterministic serve port (opencodeConfig), for
+ *  Settings > Agents: one `opencode serve` per agent on 127.0.0.1. */
+ipcMain.handle('opencode:serverPort', (_evt, agentId: unknown) => {
+  if (typeof agentId !== 'string' || !agentId) return null;
+  return opencodeServerPort(agentId);
+});
+
+ipcMain.handle('opencode:sessionFeed', async (_evt, agentId: unknown): Promise<OpencodeSessionFeed> => {
+  if (typeof agentId !== 'string') return { ok: false, sessionId: null, outcome: null, entries: [], error: 'invalid id' };
+  const sessionId = hive.lastSession(agentId);
+  if (!sessionId) return { ok: true, sessionId: null, outcome: null, entries: [] };
+  const password = hive.hookTokenFor(agentId);
+  if (!password) return { ok: false, sessionId, outcome: null, entries: [], error: 'no-server' };
+  const client = new OpencodeClient(opencodeServerPort(agentId), { password });
+  try {
+    const [messages, session] = await Promise.all([
+      client.listSessionMessages(sessionId),
+      client.getSession(sessionId).catch(() => null)
+    ]);
+    const outcome = session && typeof session === 'object'
+      ? (session as { outcome?: unknown }).outcome : null;
+    return {
+      ok: true,
+      sessionId,
+      outcome: typeof outcome === 'string' ? outcome : null,
+      entries: opencodeSessionFeedEntries(messages)
+    };
+  } catch (e) {
+    return { ok: false, sessionId, outcome: null, entries: [], error: e instanceof Error ? e.message : String(e) };
+  }
 });
 
 // ─── IPC: live telemetry (the OTel collector — the locked usage-provider seam) ─

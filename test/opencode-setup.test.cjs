@@ -243,7 +243,7 @@ test('Get Michael ready names the engine and the provider for OpenCode, and neve
   assert.match(step, /!isOpencode\) \{/, 'the Claude auto-install never runs for OpenCode');
   assert.match(step, /\{isOpencode \? providerRow : accountRow\}/, 'the account/key rows never render for OpenCode');
   assert.equal(en.engineSetup.provider, 'Provider');
-  assert.match(en.engineSetup.providerOpencode, /No Claude sign-in needed/);
+  assert.match(en.engineSetup.providerOpencode, /No Claude sign in needed/);
   assert.match(en.engineSetup.notFoundOpencode, /installs itself when the team starts/);
-  assert.match(en.engineSetup.infoOpencode, /No Claude sign-in needed/);
+  assert.match(en.engineSetup.infoOpencode, /No Claude sign in needed/);
 });
