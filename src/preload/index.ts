@@ -994,8 +994,8 @@ const api = {
   /** Where Claude stands: installed, signed in. `provider` is setup's pick
    *  before it is saved; otherwise Michael's saved engine. */
   engineSetupStatus: (provider?: AgentProvider): Promise<EngineSetupStatus> => ipcRenderer.invoke('engineSetup:status', provider),
-  /** Run Claude's standalone installer in the `engine-setup-install` terminal. */
-  engineSetupInstall: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('engineSetup:install'),
+  /** Run the provider's installer in the `engine-setup-install` terminal: Claude's standalone installer, or OpenCode's pinned npm command. `provider` is setup's pick before it is saved; otherwise Michael's saved engine. */
+  engineSetupInstall: (provider?: AgentProvider): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('engineSetup:install', provider),
   /** Run `claude auth login` (opens the browser) in the `engine-setup-signin` terminal. */
   engineSetupSignIn: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('engineSetup:signIn'),
   /** Use an Anthropic API key instead of a Claude account: checked with

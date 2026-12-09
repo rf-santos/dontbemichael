@@ -637,7 +637,8 @@
     "providerBlurb": {
       "claude": "Claude Code (Anthropic)",
       "codex": "Codex (OpenAI)",
-      "gemini": "Gemini CLI (Google Gemini)"
+      "gemini": "Gemini CLI (Google Gemini)",
+      "opencode": "Use your own model, local or in the cloud, with no Claude subscription."
     },
     "home": {
       "desc": "Create a new, empty folder for the app to call home. Everything the app remembers (its own settings and your agents' memory) is stored here. Something like ~/HarnessAgents works well. We'll create it for you if it doesn't exist.",
@@ -649,7 +650,9 @@
     },
     "orchestrator": {
       "desc": "{{godName}} is your office manager. He reads your requests, breaks them into tasks, and hands them to the right team member. He runs the floor; you own the business. He runs on Claude Code. Pick which Claude model he uses.",
+      "descOpencode": "{{godName}} is your office manager. He reads your requests, breaks them into tasks, and hands them to the right team member. He runs the floor; you own the business. He runs on OpenCode. Pick which model he uses.",
       "cliAgent": "<strong>Claude Code</strong>, made by Anthropic, is the AI that powers your office. It runs right here on this computer. <strong>Your manager</strong> is always on and runs your whole office. We recommend Opus 5.5, the newest model.",
+      "cliAgentOpencode": "<strong>OpenCode</strong> is the AI that powers your office. It runs your own model — local on this computer, or in the cloud — with no Claude subscription. <strong>Your manager</strong> is always on and runs your whole office. We recommend the local Qwen4 model.",
       "recommended": "Recommended",
       "workersOnly": "Workers only",
       "workersOnlyHint": "Can't drain hive mail yet, so it can't run your office. Still available when hiring workers.",
@@ -2112,7 +2115,15 @@
   "engineSetup": {
     "title": "Get {{godName}} ready",
     "info": "{{godName}} runs on Claude Code, on your Claude plan. You install it and sign in once on this computer.",
+    "infoOpencode": "{{godName}} runs on OpenCode, with your own model — local or in the cloud. No Claude sign-in needed.",
     "claude": "Claude Code",
+    "provider": "Provider",
+    "providerOpencode": "Your model provider — local or in the cloud. No Claude sign-in needed.",
+    "providerWaiting": "Waiting for OpenCode",
+ "providerUnreachable": "The local model server isn't answering. Start it, then try again.",
+ "providerUnconfigured": "No API key saved for this provider. Add it in Settings, then try again.",
+ "versionUnreadable": "OpenCode is installed, but its version could not be read.",
+    "notFoundOpencode": "OpenCode isn't found on this computer. It installs itself when the team starts.",
     "account": "Your Claude account",
     "checking": "Checking…",
     "checkFailed": "Could not check Claude Code.",
@@ -2137,6 +2148,7 @@
     "openOffice": "Open the office",
     "cardTitle": "{{godName}} can't start yet",
     "cardNotInstalled": "Claude Code isn't set up on this computer.",
+ "cardNotInstalledOpencode": "OpenCode isn't set up on this computer.",
     "cardSignedOut": "Your Claude account isn't signed in.",
     "cardAction": "Get {{godName}} ready",
     "done": "Done",

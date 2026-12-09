@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next';
 import { useResolvedGodName } from '@/hooks/useResolvedGodName';
 import type { AgentProvider } from '@shared/agentProvider';
+import { providerPreset } from '@shared/agentProvider';
 import { ENGINE_INSTALL_PTY, ENGINE_SIGNIN_PTY, engineSetupPhase, engineSetupPhaseOpensOffice, type EngineSetupStatus } from '@shared/engineSetup';
 import { Icon, type IconName } from './Icon';
 import { InfoTip } from './InfoTip';
@@ -18,6 +19,15 @@ const SIGNIN_POLL_MS = 2000;
  * browser and the step notices when it is done. The terminals stay behind
  * Show details. Used as setup's last step, in the Ask me card's dialog, in
  * Settings and from a stop card.
+ *
+ * OpenCode (docs/designs/opencode.md, Phase 5) generalises the two rows: the
+ * first names the engine CLI ("OpenCode"), the second names the model
+ * provider ("Provider" — local vLLM, Anthropic, OpenAI, …) instead of a
+ * Claude account. There is NO account sign-in for OpenCode, so the sign in
+ * and API key rows never show for it, and a missing OpenCode is never
+ * installed from here — it installs itself through the missing-CLI ladder
+ * when the team first starts (cliInstall.ts), which is the path that also
+ * handles a machine with no Node. The Claude rows are unchanged.
  */
 export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
   provider?: AgentProvider;
@@ -33,6 +43,10 @@ export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
 }) {
   const { t } = useTranslation();
   const godName = useResolvedGodName();
+  // OpenCode has no Claude account: the second row is the model provider,
+  // and the install is the spawn ladder's, never the Claude installer's.
+  const isOpencode = provider === 'opencode';
+  const cliLabel = isOpencode ? providerPreset('opencode').label : t('engineSetup.claude');
   const [status, setStatus] = useState<EngineSetupStatus | undefined>();
   const [statusFailed, setStatusFailed] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -71,9 +85,9 @@ export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
   const install = useCallback(async () => {
     setInstallFailed(false);
     setInstalling(true);
-    const res = await window.cth.engineSetupInstall().catch(() => ({ ok: false }));
+    const res = await window.cth.engineSetupInstall(provider).catch(() => ({ ok: false }));
     if (!res.ok) { setInstalling(false); setInstallFailed(true); }
-  }, []);
+  }, [provider]);
 
   const signIn = useCallback(async () => {
     setSignInStuck(false);
@@ -107,15 +121,18 @@ export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
 
   // First look, then install at once when Claude is missing: the owner already
   // pressed Next, or a stop card's fix, to get here, so there is nothing to
-  // ask. Settings alone (manage, no fix) never installs on its own.
+  // ask. Settings alone (manage, no fix) never installs on its own. OpenCode
+  // never auto-installs here: it installs through the spawn ladder when the
+  // team starts (cliInstall.ts), which is the path that also handles a
+  // machine with no Node — the installer here is only ever started by hand.
   useEffect(() => {
     void read().then((s) => {
-      if (s && s.applies && !s.installed && !autoInstalled.current && (!manage || fix)) {
+      if (s && s.applies && !s.installed && !autoInstalled.current && (!manage || fix) && !isOpencode) {
         autoInstalled.current = true;
         void install();
       }
     });
-  }, [read, install, manage, fix]);
+  }, [read, install, manage, fix, isOpencode]);
 
   // A setup terminal ended: read again. An install that ended without Claude
   // found failed; a sign in that ended still signed out did not finish.
@@ -153,9 +170,9 @@ export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
 
   const phase = engineSetupPhase(status, { installing, installFailed, browser, statusFailed });
   // From a stop card, ready means the fix is done too: a new key saved, or a
-  // fresh sign in finished.
+  // fresh sign in finished. OpenCode has no fix: nothing to wait for.
   const signInPending = !signedInAgain && ((fix === 'signin' && status?.method !== 'apiKey') || switching);
-  const fixPending = (fix === 'key' && keyForm) || signInPending;
+  const fixPending = !isOpencode && ((fix === 'key' && keyForm) || signInPending);
   const ready = engineSetupPhaseOpensOffice(phase) && !fixPending;
   useEffect(() => { onReadyChange?.(ready); }, [ready, onReadyChange]);
   // A finished step has nothing to show behind Show details.
@@ -177,31 +194,42 @@ export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
   );
 
   const claudeRow = (() => {
+    // OpenCode is there but its version could not be read: the CLI row says
+    // so instead of a green Installed over a setup that cannot start.
+    if (isOpencode && status?.detail === 'version-unreadable') return (
+      <Row icon="x" tone="bad" label={cliLabel} status={t('engineSetup.versionUnreadable')} bad>
+        <div style={actions}>
+          <PixelButton variant="primary" size="sm" onClick={() => void read()}>{t('engineSetup.tryAgain')}</PixelButton>
+        </div>
+      </Row>
+    );
     switch (phase) {
-      case 'checking': return <Row glyph={<Spinner />} tone="wait" label={t('engineSetup.claude')} status={t('engineSetup.checking')} />;
+      case 'checking': return <Row glyph={<Spinner />} tone="wait" label={cliLabel} status={t('engineSetup.checking')} />;
       case 'checkFailed': return (
-        <Row icon="x" tone="bad" label={t('engineSetup.claude')} status={t('engineSetup.checkFailed')} bad>
+        <Row icon="x" tone="bad" label={cliLabel} status={t('engineSetup.checkFailed')} bad>
           <div style={actions}>
             <PixelButton variant="primary" size="sm" onClick={() => { setStatusFailed(false); void read(); }}>{t('engineSetup.tryAgain')}</PixelButton>
           </div>
         </Row>
       );
-      case 'missing': return (
-        <Row icon="arrow-right" tone="idle" label={t('engineSetup.claude')} status={t('engineSetup.notFound')}>
+      case 'missing': return isOpencode ? (
+        <Row icon="arrow-right" tone="idle" label={cliLabel} status={t('engineSetup.notFoundOpencode')} />
+      ) : (
+        <Row icon="arrow-right" tone="idle" label={cliLabel} status={t('engineSetup.notFound')}>
           <div style={actions}>
             <PixelButton variant="primary" size="sm" onClick={() => { setDetails(false); void install(); }}>{t('engineSetup.install')}</PixelButton>
           </div>
         </Row>
       );
       case 'installing': return (
-        <Row glyph={<Spinner />} tone="wait" label={t('engineSetup.claude')} status={t('engineSetup.installing')}>
+        <Row glyph={<Spinner />} tone="wait" label={cliLabel} status={t('engineSetup.installing')}>
           <div className="cth-engine-bar" aria-hidden><i /></div>
           <div style={actions}>{detailsToggle}</div>
           {terminal}
         </Row>
       );
       case 'installFailed': return (
-        <Row icon="x" tone="bad" label={t('engineSetup.claude')} status={t('engineSetup.installFailed')} bad>
+        <Row icon="x" tone="bad" label={cliLabel} status={t('engineSetup.installFailed')} bad>
           <div style={actions}>
             <PixelButton variant="primary" size="sm" onClick={() => { setDetails(false); void install(); }}>{t('engineSetup.tryAgain')}</PixelButton>
             {detailsToggle}
@@ -209,7 +237,44 @@ export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
           {terminal}
         </Row>
       );
-      default: return <Row icon="check" tone="ok" label={t('engineSetup.claude')} status={t('engineSetup.installed')} />;
+      default: return <Row icon="check" tone="ok" label={cliLabel} status={t('engineSetup.installed')} />;
+    }
+  })();
+
+  // OpenCode's second row: the model provider, not a Claude account. There is
+  // no sign-in for OpenCode — the provider is the local vLLM server, or a
+  // cloud key — so no phase asks the owner to sign in. The row reports the
+  // live probe main runs (readOpencodeSetupStatus, surfaced by
+  // engineSetup:status): a provider that does not answer, or a cloud key
+  // that was never saved, blocks here, with a retry that reads again. A CLI
+  // whose version could not be read leaves the provider unreported until
+  // the CLI row is retried.
+  const providerRow = (() => {
+    if (isOpencode && status?.detail === 'provider-unreachable') return (
+      <Row icon="x" tone="bad" label={t('engineSetup.provider')} status={t('engineSetup.providerUnreachable')} bad>
+        <div style={actions}>
+          <PixelButton variant="primary" size="sm" onClick={() => void read()}>{t('engineSetup.tryAgain')}</PixelButton>
+        </div>
+      </Row>
+    );
+    if (isOpencode && status?.detail === 'provider-unconfigured') return (
+      <Row icon="arrow-right" tone="idle" label={t('engineSetup.provider')} status={t('engineSetup.providerUnconfigured')}>
+        <div style={actions}>
+          <PixelButton variant="primary" size="sm" onClick={() => void read()}>{t('engineSetup.tryAgain')}</PixelButton>
+        </div>
+      </Row>
+    );
+    if (isOpencode && status?.detail === 'version-unreadable') {
+      return <Row icon="clock" tone="idle" label={t('engineSetup.provider')} status={t('engineSetup.providerWaiting')} dim />;
+    }
+    switch (phase) {
+      case 'checking':
+      case 'checkFailed':
+      case 'missing':
+      case 'installing':
+      case 'installFailed':
+        return <Row icon="clock" tone="idle" label={t('engineSetup.provider')} status={t('engineSetup.providerWaiting')} dim />;
+      default: return <Row icon="check" tone="ok" label={t('engineSetup.provider')} status={t('engineSetup.providerOpencode')} />;
     }
   })();
 
@@ -307,16 +372,17 @@ export function GetMichaelReady({ provider, onReadyChange, fix, manage }: {
       style={{ display: 'flex', flexDirection: 'column', borderRadius: 'var(--cth-r-lg)', boxShadow: 'inset 0 0 0 1px var(--cth-line)' }}>
       {claudeRow}
       <div style={{ borderTop: '1px solid var(--cth-line)' }} />
-      {accountRow}
+      {isOpencode ? providerRow : accountRow}
     </div>
   );
 }
 
 /** The step's heading line: the title with its explanation behind an info icon. */
-export function GetMichaelReadyInfo() {
+export function GetMichaelReadyInfo({ provider }: { provider?: AgentProvider }) {
   const { t } = useTranslation();
   const godName = useResolvedGodName();
-  return <InfoTip text={t('engineSetup.info', { godName })} label={t('engineSetup.title', { godName })} />;
+  const info = provider === 'opencode' ? t('engineSetup.infoOpencode', { godName }) : t('engineSetup.info', { godName });
+  return <InfoTip text={info} label={t('engineSetup.title', { godName })} />;
 }
 
 const TONES = {

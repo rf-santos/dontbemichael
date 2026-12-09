@@ -30,8 +30,9 @@ import { FOUNDATION_JOBS, FOUNDATION_QUESTIONS, holdsSystem, isFoundationId, job
 import type { DepartmentSource } from '../shared/officeRoles';
 import {
   apiKeyShapeOk, checkAnthropicKey, claudeInstallScript, claudeMissingScript, ENGINE_INSTALL_PTY, ENGINE_SIGNIN_PTY,
-  claudeAuthStatusCommand, findClaudeFast, isEngineSetupPty, makeClaudeAuthReader, makeNoticeCoalescer, readEngineSetupStatus,
-  shouldStartInstall, type EngineSetupStatus, type KeyCheckFetch
+  claudeAuthStatusCommand, findClaudeFast, findOpencodeFast, isEngineSetupPty, makeClaudeAuthReader, makeNoticeCoalescer, readEngineSetupStatus,
+  opencodeInstallScript, opencodeProviderKindForModel, opencodeStatusToEngineStatus, opencodeVersionCommand, parseOpencodeVersion,
+  readOpencodeSetupStatus, shouldStartInstall, type EngineSetupStatus, type KeyCheckFetch, type ModelsFetch
 } from './engineSetup';
 import { runHiddenClaude, setHiddenClaudeAuthEnv } from './hiddenClaude';
 import { sweepIsolatedLeftovers } from './isolatedSweep';
@@ -6199,6 +6200,30 @@ function claudePathFast(): string | null {
     localAppData: process.env.LOCALAPPDATA
   });
 }
+/** `opencode` without a login shell: the user's captured PATH plus the places
+ *  npm puts it (engineSetup.findOpencodeFast), or the path a terminal already
+ *  ran it from this session. */
+function opencodePathFast(): string | null {
+  const known = ptyManager.knownCommandPath('opencode');
+  if (known) return known;
+  return findOpencodeFast({
+    platform: process.platform,
+    pathEnv: process.platform === 'win32' ? (process.env.PATH || '') : userShellPath(),
+    home: homedir(),
+    appData: process.env.APPDATA,
+    localAppData: process.env.LOCALAPPDATA
+  });
+}
+/** `opencode --version`, parsed; null when it does not answer with one. */
+async function opencodeVersionOf(path: string): Promise<string | null> {
+  const env = buildPtyEnv(process.env, process.platform === 'win32' ? (process.env.PATH || '') : userShellPath());
+  const cmd = opencodeVersionCommand(process.platform, path, process.env.ComSpec);
+  return new Promise((done) => {
+    execFile(cmd.file, cmd.args, { timeout: 10_000, env, windowsVerbatimArguments: cmd.verbatim }, (_err, stdout) => {
+      done(parseOpencodeVersion(String(stdout ?? ''))?.version ?? null);
+    });
+  });
+}
 /** Terminals that could not start for want of Claude, or started signed out
  *  (pty id → was it Michael). Each stays until that terminal starts ready on
  *  Claude or on another engine. Once ready, exactly these restart; a member in
@@ -6236,8 +6261,31 @@ const claudeAuth = makeClaudeAuthReader((path, done) => {
 ipcMain.handle('engineSetup:status', async (_e, provider?: unknown): Promise<EngineSetupStatus> => {
   const cfg = readConfig();
   const p = typeof provider === 'string' && provider ? provider : (cfg.godProvider ?? 'claude');
-  const isClaude = isClaudeProvider(inferAgentProvider('claude', p));
+  const resolved = inferAgentProvider('claude', p);
+  const isClaude = isClaudeProvider(resolved);
   const teamNeedsClaude = [...claudeBlocked.values()].some((b) => !b.god);
+  // OpenCode answers its own status (CLI, version, live provider probe) —
+  // unless a Claude team member is blocked, in which case the card below must
+  // speak for them, as it did before OpenCode was wired. An unknown provider
+  // reads as Claude, as inferAgentProvider has always resolved it.
+  if (resolved === 'opencode' && !teamNeedsClaude) {
+    const kind = opencodeProviderKindForModel(modelForRole({ isGod: true }, cfg));
+    const oc = await readOpencodeSetupStatus({
+      isOpencode: true,
+      opencodePath: opencodePathFast(),
+      versionOf: opencodeVersionOf,
+      provider: {
+        kind,
+        hasKey: kind === 'anthropic'
+          ? () => integrations.hasSecret(providerKeyRef('anthropic'))
+          : kind === 'openai'
+            ? () => integrations.hasSecret(providerKeyRef('openai'))
+            : undefined
+      },
+      fetchFn: net.fetch as unknown as ModelsFetch
+    });
+    return opencodeStatusToEngineStatus(oc);
+  }
   const status = await readEngineSetupStatus({
     isClaude,
     teamNeedsClaude,
@@ -6248,13 +6296,25 @@ ipcMain.handle('engineSetup:status', async (_e, provider?: unknown): Promise<Eng
   });
   // Ready now: the terminals that could not start. Each leaves the list when it
   // actually starts on Claude (spawnAgentCore), so every reader sees the same.
-  if (status.applies && !status.needed && claudeBlocked.size) return { ...status, restart: [...claudeBlocked.keys()] };
-  return status;
+  if (status.applies && !status.needed && claudeBlocked.size) return { ...status, provider: 'claude', restart: [...claudeBlocked.keys()] };
+  return { ...status, provider: 'claude' };
 });
 // Start the install (or keep the one already running). The step watches the
 // terminal's exit and then reads the status again. On macOS and Linux it runs
 // under /bin/sh, not the owner's shell: the script is POSIX, and fish is not.
-ipcMain.handle('engineSetup:install', (e): { ok: boolean; error?: string } => {
+// The script is the provider's: Claude's standalone installer, or OpenCode's
+// pinned npm command. A provider the renderer never names installs Claude,
+// as before.
+ipcMain.handle('engineSetup:install', (e, provider?: unknown): { ok: boolean; error?: string } => {
+  const p = typeof provider === 'string' && provider ? provider : (readConfig().godProvider ?? 'claude');
+  if (inferAgentProvider('claude', p) === 'opencode') {
+    if (!shouldStartInstall({ installRunning: ptyManager.list().some((x) => x.id === ENGINE_INSTALL_PTY), installed: !!opencodePathFast() })) return { ok: true };
+    const script = opencodeInstallScript(process.platform);
+    const res = process.platform === 'win32'
+      ? ptyManager.spawn({ id: ENGINE_INSTALL_PTY, cwd: homedir(), command: 'opencode', cols: 100, rows: 12, shellScript: script }, e.sender)
+      : ptyManager.spawn({ id: ENGINE_INSTALL_PTY, cwd: homedir(), command: '/bin/sh', args: ['-c', script], cols: 100, rows: 12 }, e.sender);
+    return res;
+  }
   if (!shouldStartInstall({ installRunning: ptyManager.list().some((x) => x.id === ENGINE_INSTALL_PTY), installed: !!claudePathFast() })) return { ok: true };
   const script = claudeInstallScript(process.platform);
   const res = process.platform === 'win32'

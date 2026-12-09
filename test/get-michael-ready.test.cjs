@@ -353,7 +353,9 @@ test('the step marks an install that ended without Claude as failed, and install
   // Value: protects=a failed install shows Try again instead of spinning forever, and opening the step never starts two installs; fails_when=the install exit no longer sets installFailed, or the first look loses its once guard; why_new=review testing specialist; seam=none (source pin, no DOM harness)
   const ready = read('src/renderer/src/components/GetMichaelReady.tsx');
   assert.match(ready, /if \(e\.id === ENGINE_INSTALL_PTY\) \{\s*setInstalling\(false\);\s*setInstallFailed\(!s\.installed\);/);
-  assert.match(ready, /if \(s && s\.applies && !s\.installed && !autoInstalled\.current && \(!manage \|\| fix\)\) \{\s*autoInstalled\.current = true;/);
+  // Phase 5: the auto-install never runs for OpenCode — engineSetupInstall
+  // runs the Claude installer, and OpenCode installs through the spawn ladder.
+  assert.match(ready, /if \(s && s\.applies && !s\.installed && !autoInstalled\.current && \(!manage \|\| fix\) && !isOpencode\) \{\s*autoInstalled\.current = true;/);
   assert.match(ready, /if \(inFlight\.current\) return;/, 'the 2 s sign in poll never stacks claude auth status');
   assert.match(ready, /case 'unknown': return keyForm \? keyFormRow : \(\s*<Row icon="help" tone="idle" label=\{t\('engineSetup\.account'\)\} status=\{t\('engineSetup\.signInUnknown'\)\}>/, 'unknown sign in: no green check');
 });
@@ -361,9 +363,12 @@ test('the step marks an install that ended without Claude as failed, and install
 test('a missing Claude with no install running says so and offers Install, and a stop card installs as setup does', () => {
   // Value: protects=Get Michael ready never spins on Installing with nothing running; fails_when=the missing phase is dropped, its row has no Install, or a stop card's fix (manage) never installs; why_new=a business user waited minutes on an Installing that never started (2026-12-01); seam=source pins for the row and the start rule
   const ui = read('src/renderer/src/components/GetMichaelReady.tsx');
-  assert.match(ui, /case 'missing': return \(\n\s+<Row icon="arrow-right" tone="idle" label=\{t\('engineSetup\.claude'\)\} status=\{t\('engineSetup\.notFound'\)\}>/);
+  // Phase 5: the missing row is provider-aware — OpenCode names its own
+  // install note (it installs at first spawn), Claude keeps Install.
+  assert.match(ui, /case 'missing': return isOpencode \? \(\s*<Row icon="arrow-right" tone="idle" label=\{cliLabel\} status=\{t\('engineSetup\.notFoundOpencode'\)\} \/>/);
+  assert.match(ui, /: \(\s*<Row icon="arrow-right" tone="idle" label=\{cliLabel\} status=\{t\('engineSetup\.notFound'\)\}>/);
   assert.match(ui, /onClick=\{\(\) => \{ setDetails\(false\); void install\(\); \}\}>\{t\('engineSetup\.install'\)\}/);
-  assert.match(ui, /!autoInstalled\.current && \(!manage \|\| fix\)\)/, 'a stop card (fix) installs; Settings alone (manage) waits for Install');
+  assert.match(ui, /!autoInstalled\.current && \(!manage \|\| fix\) && !isOpencode\)/, 'a stop card (fix) installs; Settings alone (manage) waits for Install; OpenCode never runs the Claude installer');
   assert.match(ui, /case 'checkFailed':\n\s+case 'missing':\n\s+case 'installing':/, 'the account row waits for Claude Code');
   const en = JSON.parse(read('src/renderer/src/i18n/locales/en.json'));
   assert.equal(en.engineSetup.notFound, "Claude Code isn't found on this computer.");

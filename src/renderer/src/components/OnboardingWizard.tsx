@@ -13,7 +13,7 @@ import { Icon, type IconName } from './Icon';
 import { InfoTip } from './InfoTip';
 import { SpritePortrait } from './SpritePortrait';
 import { ProviderLogo } from './ProviderLogo';
-import { modelsForProvider, onboardingEngineChoices, teamDefaultsFromMichael, type AgentProvider, type HarnessConfig } from '@/store/config';
+import { defaultGodModel, modelsForProvider, onboardingEngineChoices, teamDefaultsFromMichael, type AgentProvider, type HarnessConfig } from '@/store/config';
 import { isClaudeProvider, providerPreset } from '@shared/agentProvider';
 import { GetMichaelReady, GetMichaelReadyInfo } from './GetMichaelReady';
 import {
@@ -81,7 +81,8 @@ const CLAUDE_PLANS_URL = 'https://claude.com/pricing';
 const PROVIDER_BLURB_KEYS: Partial<Record<AgentProvider, string>> = {
   gemini: 'onboarding.providerBlurb.gemini',
   claude: 'onboarding.providerBlurb.claude',
-  codex: 'onboarding.providerBlurb.codex'
+  codex: 'onboarding.providerBlurb.codex',
+  opencode: 'onboarding.providerBlurb.opencode'
 };
 
 export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardProps) {
@@ -271,7 +272,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
   const [autoMode, setAutoMode] = useState<boolean>(true);
   const [godProvider, setGodProvider] = useState<AgentProvider>('claude');
   const [godModel, setGodModel] = useState<string | undefined>(
-    providerPreset('claude').recommendedOrchestratorModel
+    defaultGodModel('claude')
   );
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -626,7 +627,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
           <div style={{ padding: '22px 22px 4px' }}>
             <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.03em', color: 'var(--cth-ink)', display: 'flex', alignItems: 'center', gap: 8 }}>
               {stepTitle}
-              {step === 'ready' && <GetMichaelReadyInfo />}
+              {step === 'ready' && <GetMichaelReadyInfo provider={godProvider} />}
             </h1>
           </div>
           <div style={{ padding: '14px 22px 22px', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -863,7 +864,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
             {step === 'orchestrator' && (
               <>
                 <p style={{ margin: 0, fontSize: 14, lineHeight: '22px' }}>
-                  {t('onboarding.orchestrator.desc')}
+                  {isClaudeProvider(godProvider) ? t('onboarding.orchestrator.desc') : t('onboarding.orchestrator.descOpencode')}
                 </p>
 
                 <div style={{
@@ -873,6 +874,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
                   fontSize: 14, lineHeight: '20px', color: 'var(--cth-ink-700)'
                 }}>
                   <span style={{ flexShrink: 0, marginTop: 1 }}><Icon name="sparkle" /></span>
+                  {isClaudeProvider(godProvider) ? (
                   <span>
                     <Trans i18nKey="onboarding.orchestrator.cliAgent" components={{ strong: <span style={{ color: 'var(--cth-ink-900)' }} /> }}>
                       <strong>Claude Code</strong>, made by Anthropic, is the AI that powers
@@ -880,6 +882,16 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
                       always on and runs your whole office. We recommend Opus 5.5, the newest model.
                     </Trans>
                   </span>
+                  ) : (
+                  <span>
+                    <Trans i18nKey="onboarding.orchestrator.cliAgentOpencode" components={{ strong: <span style={{ color: 'var(--cth-ink-900)' }} /> }}>
+                      <strong>OpenCode</strong> is the AI that powers your office. It runs your own
+                      model — local on this computer, or in the cloud — with no Claude subscription.
+                      <strong>Your manager</strong> is always on and runs your whole office. We recommend
+                      the local Qwen4 model.
+                    </Trans>
+                  </span>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -903,7 +915,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
                             setGodProvider(p.id);
                             // Reset the model to the new provider's recommended pick so the
                             // dropdown below always shows a valid model for the chosen engine.
-                            setGodModel(p.recommendedOrchestratorModel);
+                            setGodModel(defaultGodModel(p.id));
                           }}
                           style={{ width: 16, height: 16, flexShrink: 0 }}
                         />
@@ -1035,7 +1047,9 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
 
                 {/* The plan the office needs to run all day. Said here, before
                     finish, so a smaller plan's usage limit isn't a surprise on
-                    the first busy afternoon. */}
+                    the first busy afternoon. Claude only: OpenCode runs the
+                    owner's own model, so there is no Claude plan to warn about. */}
+                {isClaudeProvider(godProvider) && (
                 <div style={{
                   borderRadius: 'var(--cth-r-md)',
                   display: 'flex', flexDirection: 'column', gap: 8, padding: 10,
@@ -1055,6 +1069,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
                     </PixelButton>
                   </div>
                 </div>
+                )}
               </>
             )}
 
@@ -1123,7 +1138,7 @@ export function OnboardingWizard({ onComplete, preview, add }: OnboardingWizardP
               </>
             )}
 
-            {step === 'ready' && add && (
+            {step === 'ready' && add && isClaudeProvider(godProvider) && (
               <ClaudeAccountChoice
                 newName={businessName.trim() || t('addBusiness.thisBusiness')}
                 openName={add.openBusinessName || t('addBusiness.openBusiness')}

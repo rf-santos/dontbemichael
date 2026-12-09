@@ -189,12 +189,61 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       (variable-held paths, string-built paths, `cd`, shell writes into
       read-allowed/write-denied folders are not caught) — see
       `docs/designs/opencode.md` §4.
+- [x] Phase 5 — setup/onboarding, done 2026-12-09 (stub provider only;
+      no real model, no clean machine). `src/main/engineSetup.ts`: the
+      OpenCode parallel — `findOpencodeFast()` (same PATH + npm/nvm/asdf/
+      bun/pnpm/fnm search as Claude), `opencodeInstallScript()` (the
+      preset's pinned `npm install -g @opencode/cli@2.2.7`; NO native
+      installer branch — OpenCode ships none), `parseOpencodeVersion()` /
+      `opencodeVersionCommand()`, and `readOpencodeSetupStatus()` (CLI
+      installed? `--version` responds? provider configured? live
+      `GET /v1/models` probe on the local vLLM, or a stored key for
+      Anthropic/OpenAI — there is NO account sign-in for OpenCode).
+      `src/main/cliInstall.ts` NOT rewritten: the generic ladder already
+      wires the preset's installCommand (npm rung when npm is usable,
+      manual hint when it is not) and installs OpenCode at first spawn.
+      Renderer: `GetMichaelReady` rows are provider-aware (engine CLI row
+      + `Provider` row, no sign-in/key rows, no Claude installer for
+      OpenCode); the wizard's orchestrator step shows the OpenCode blurb
+      ('Use your own model, local or in the cloud, with no Claude
+      subscription.'), hides the Claude Max plan box and the shared/own
+      Claude account choice for OpenCode; `config.ts` gains
+      `defaultGodModel()` (Michael defaults to `local/qwen4-opencode`
+      on OpenCode) and the OpenCode picker list
+      (`local/qwen4-opencode`, `anthropic/claude-sonnet-4-5`,
+      `openai/gpt-5`, `google/gemini-2.5-pro` — baked catalog and
+      `docs/model-catalog.json` kept in sync). Evidence:
+      `docs/opencode-phase5-evidence.md`. Unit tests: new
+      `test/opencode-setup.test.cjs` (15 tests, incl. a real local stub
+      HTTP server standing in for vLLM's `GET /v1/models`); `npm run
+      typecheck` green (node + web); affected files 171 tests, 170 pass,
+      0 fail, 1 pre-existing platform skip. IPC wiring follow-up, done
+      2026-12-09 (UNCOMMITTED): `engineSetup:status` in `src/main/index.ts`
+      now answers OpenCode with `readOpencodeSetupStatus()` (CLI, version,
+      live provider probe via `net.fetch`) mapped into the rows' shape
+      (`opencodeStatusToEngineStatus`, `EngineSetupStatus` gains optional
+      `provider` + `detail`), and `engineSetup:install` runs
+      `opencodeInstallScript()` in the install PTY for an OpenCode office;
+      the renderer passes the provider through the bridge and the Ask me
+      card's dialog shows the engine the status is about. New
+      `test/opencode-setup-ipc.test.cjs` (9 tests); targeted re-run of the
+      affected files 204 tests, 203 pass, 0 fail, 1 pre-existing platform
+      skip. Two stale source pins updated for the intended change (restart
+      return names `provider: 'claude'`; auto-install condition gains
+      `&& !isOpencode` — the latter was already broken by Phase 5 and its
+      file had not been in Phase 5's run). Still unverified: no
+      `opencode` binary on this VM (version output format, real install
+      and real vLLM unobserved), no clean-machine end-to-end run, and the
+      wizard's Ready step stays Claude-only by design (`withReady`,
+      pinned) — an OpenCode office meets the Ready step through the Ask
+      me card or Settings. The OpenCode install path that actually runs
+      today is still the spawn-time missing-CLI ladder; the wired install
+      has no button in the Ready step, and there is no `opencodeBlocked`
+      restart list (the ladder self-heals a missing CLI in place).
 - [x] Push to `rf-santos/dontbemichael`, branch `opencode` — done 2026-12-09, `cf3c1d4` (see above)
 
-## What is NOT done (Phases 5–12)
+## What is NOT done (Phases 6–12)
 
-Lifecycle bridge / inbox drain, setup/onboarding
-generalisation beyond the engine lists, model catalog beyond the OpenCode
-entry, memory/skills/reset for OpenCode, costs/Pulse, connectors/MCP, UI
-changes beyond engine lists, full test parity. See
-`docs/designs/opencode.md`.
+Memory/skills/reset for OpenCode (Phase 7), costs/Pulse (Phase 8),
+connectors/MCP (Phase 9), UI changes beyond setup/engine lists, full test
+parity. See `docs/designs/opencode.md`.

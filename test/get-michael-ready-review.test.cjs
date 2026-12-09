@@ -161,7 +161,7 @@ test('the fast Claude lookup searches a Windows PATH right, never builds folders
 test('Claude turning ready restarts only the members that could not start, and a slow read never fakes ready', () => {
   // Value: protects=agents already at work are never killed when a key is replaced or a read flaps, and a signed out owner is not shown as ready after one slow check; fails_when=status stops naming the blocked terminals, the feed fires without them, or a failed auth read drops what was known; why_new=review cycle 2 red team; seam=none (source pins for main and the feed, no IPC or DOM harness)
   const main = read('src/main/index.ts');
-  assert.match(main, /if \(status\.applies && !status\.needed && claudeBlocked\.size\) return \{ \.\.\.status, restart: \[\.\.\.claudeBlocked\.keys\(\)\] \};/);
+  assert.match(main, /if \(status\.applies && !status\.needed && claudeBlocked\.size\) return \{ \.\.\.status, provider: 'claude', restart: \[\.\.\.claudeBlocked\.keys\(\)\] \};/, 'ready names the blocked terminals — and the engine, so the card’s dialog shows Claude’s rows');
   assert.match(main, /const teamNeedsClaude = \[\.\.\.claudeBlocked\.values\(\)\]\.some\(\(b\) => !b\.god\);/, "Michael's own blocked start never makes the card speak for the team");
   assert.match(main, /authStatus: \(path\) => claudeAuth\.read\(path\)/, 'status reads through the shared reader');
   assert.match(main, /if \(isEngineSetupPty\(id\)\) \{\s*\/\/[^\n]*\n\s*claudeAuth\.invalidate\(\);/, 'a finished sign in or install makes the next read fresh');

@@ -357,6 +357,13 @@ export function modelsForProvider(provider: AgentProvider): ModelOption[] {
   return modelsForProviderAtVersion(provider, runningAppVersion());
 }
 
+/** Michael's default model for a provider: the preset's recommended
+ *  orchestrator model — the local Qwen4 for OpenCode, Opus for Claude.
+ *  Mirrors `modelForRole` in src/main/config.ts (the god branch). */
+export function defaultGodModel(provider: AgentProvider): string | undefined {
+  return providerPreset(provider).recommendedOrchestratorModel;
+}
+
 /** The Claude presets, for the surfaces that only ever offer Claude models.
  *  A FUNCTION, not a const array: a const would be captured at module load and
  *  would still be showing the baked list after a remote refresh landed. */

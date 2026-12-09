@@ -32,7 +32,10 @@
     ],
     "opencode": [
       { "label": "CLI default", "minAppVersion": null, "maxAppVersion": null },
-      { "id": "local/qwen4-opencode", "label": "Qwen4-35B-A3B · local vLLM", "minAppVersion": null, "maxAppVersion": null }
+      { "id": "local/qwen4-opencode", "label": "Qwen4-35B-A3B · local vLLM", "minAppVersion": null, "maxAppVersion": null },
+      { "id": "anthropic/claude-sonnet-4-5", "label": "Claude Sonnet 4.5 · Anthropic", "minAppVersion": null, "maxAppVersion": null },
+      { "id": "openai/gpt-5", "label": "GPT-5 · OpenAI", "minAppVersion": null, "maxAppVersion": null },
+      { "id": "google/gemini-2.5-pro", "label": "Gemini 2.5 Pro · Google", "minAppVersion": null, "maxAppVersion": null }
     ]
   }
 }

@@ -13,14 +13,12 @@
 import { providerPreset } from '../shared/agentProvider';
 import { existsSync, readdirSync } from 'node:fs';
 import { engineSetupNeeded, ENGINE_INSTALL_PTY, ENGINE_SIGNIN_PTY, isEngineSetupPty, type EngineSetupStatus } from '../shared/engineSetup';
+import { OPENCODE_VLLM_BASE_URL, opencodeModelRef } from './opencodeConfig';
 export { engineSetupNeeded, ENGINE_INSTALL_PTY, ENGINE_SIGNIN_PTY, isEngineSetupPty, type EngineSetupStatus };
 
-/** Where Claude is, without launching a shell. The PTY's lookup runs a login
- *  shell (`which`, about a second on the main thread) on every miss and never
- *  remembers one, and the status is read while Claude is missing. This checks
- *  the user's PATH (already captured once) and the places Claude's installers
- *  put it, which is everything `which` would find. */
-export function findClaudeFast(e: {
+/** The inputs findClaudeFast / findOpencodeFast share: the platform, the PATH
+ *  already captured once, the home folder, and testable fs hooks. */
+export interface FindEngineInput {
   platform: string;
   pathEnv: string;
   home: string;
@@ -29,19 +27,25 @@ export function findClaudeFast(e: {
   exists?: (p: string) => boolean;
   /** A folder's entries, or [] when it cannot be read (nvm's versions). */
   listDir?: (p: string) => string[];
-}): string | null {
+}
+
+/** Where a named engine CLI is, without launching a shell. The PTY's lookup
+ *  runs a login shell (`which`, about a second on the main thread) on every
+ *  miss and never remembers one, and the status is read while the CLI is
+ *  missing. This checks the user's PATH (already captured once) and the places
+ *  the installers put it, which is everything `which` would find. */
+function findBinaryFast(names: string[], e: FindEngineInput): string | null {
   const exists = e.exists ?? existsSync;
   const listDir = e.listDir ?? ((p: string) => { try { return readdirSync(p); } catch { return []; } });
   const win = e.platform === 'win32';
   const sep = win ? '\\' : '/';
-  const names = win ? ['claude.exe', 'claude.cmd'] : ['claude'];
   const dirs = e.pathEnv.split(win ? ';' : ':').filter(Boolean);
   const known = win
     // Never build a folder from an unset variable: '\\npm' would be the drive root.
     ? [`${e.home}\\.local\\bin`, ...(e.localAppData ? [`${e.localAppData}\\Programs\\claude`] : []), ...(e.appData ? [`${e.appData}\\npm`] : []), `${e.home}\\.claude\\local`]
     : [`${e.home}/.local/bin`, `${e.home}/.claude/local`, '/opt/homebrew/bin', '/usr/local/bin', `${e.home}/.volta/bin`,
       // Where version managers and package managers put an npm installed
-      // Claude. The PATH above comes from the owner's shell, and a shell that
+      // CLI. The PATH above comes from the owner's shell, and a shell that
       // takes over 3 s to start (nvm, conda) gives none: Claude then read as
       // missing on a Mac where the team ran on it (a business user, 2026-12-01).
       ...nodeVersionBins(`${e.home}/.nvm/versions/node`, listDir),
@@ -55,6 +59,24 @@ export function findClaudeFast(e: {
     }
   }
   return null;
+}
+
+/** Where Claude is, without launching a shell. The PTY's lookup runs a login
+ *  shell (`which`, about a second on the main thread) on every miss and never
+ *  remembers one, and the status is read while Claude is missing. This checks
+ *  the user's PATH (already captured once) and the places Claude's installers
+ *  put it, which is everything `which` would find. */
+export function findClaudeFast(e: FindEngineInput): string | null {
+  const win = e.platform === 'win32';
+  return findBinaryFast(win ? ['claude.exe', 'claude.cmd'] : ['claude'], e);
+}
+
+/** Where OpenCode is, without launching a shell: the same search as
+ *  findClaudeFast, for the `opencode` binary (npm installs it into the same
+ *  global bin folders, so the same known places apply). */
+export function findOpencodeFast(e: FindEngineInput): string | null {
+  const win = e.platform === 'win32';
+  return findBinaryFast(win ? ['opencode.exe', 'opencode.cmd'] : ['opencode'], e);
 }
 
 /** Each Node version's bin folder under nvm, newest first. */
@@ -149,6 +171,197 @@ export async function readEngineSetupStatus(i: {
   const auth = await i.authStatus(i.claudePath);
   const signedIn = auth ? auth.signedIn : null;
   return { applies: true, ...team, installed: true, signedIn, method: 'account', ...(auth?.email ? { email: auth.email } : {}), needed: engineSetupNeeded(true, signedIn) };
+}
+
+/** The install, run where the owner can watch it (behind Show details).
+ *  OpenCode ships NO node-free installer, so there is no native-installer
+ *  branch here (and none in its preset): the command is the preset's pinned
+ *  `npm install -g @opencode/cli@2.2.7`. A machine with no Node never reaches
+ *  this script — the missing-CLI ladder (cliInstall.ts) routes it to the
+ *  node-then-npm rung or an honest manual hint instead of running a doomed
+ *  `npm` command. Success is judged afterwards by finding the installed
+ *  command, not by this exit code alone. */
+export function opencodeInstallScript(platform: string = process.platform): string {
+  const cmd = providerPreset('opencode').installCommand ?? 'npm install -g @opencode/cli@2.2.7';
+  if (platform === 'win32') {
+    // One cmd.exe line, no double quotes (pty.ts wraps it in /d /s /c "...").
+    return [
+      'echo.',
+      'echo   Installing OpenCode with npm...',
+      'echo.',
+      cmd,
+      'echo.',
+      'if errorlevel 1 exit /b'
+    ].join(' & ');
+  }
+  return [
+    `echo ''`,
+    `echo '  Installing OpenCode with npm...'`,
+    `echo ''`,
+    cmd,
+    `__rc=$?`,
+    `echo ''`,
+    `exit $__rc`
+  ].join(String.fromCharCode(10));
+}
+
+/** `opencode --version` prints the version (`2.2.7`, or `opencode version
+ *  2.2.7`). null when it is not that. */
+export function parseOpencodeVersion(stdout: string): { version: string } | null {
+  const m = stdout.match(/(\d+\.\d+\.\d+)/);
+  return m ? { version: m[1] } : null;
+}
+
+/** How main runs `opencode --version`. An npm install on Windows is a .cmd
+ *  shim, which Node refuses to start without cmd.exe (EINVAL), so it goes
+ *  through cmd.exe, quoted for `/s` — the same shape as
+ *  claudeAuthStatusCommand. */
+export function opencodeVersionCommand(platform: string, path: string, comSpec?: string): { file: string; args: string[]; verbatim: boolean } {
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(path)) {
+    return { file: comSpec || 'cmd.exe', args: ['/d', '/s', '/c', `""${path}" --version"`], verbatim: true };
+  }
+  return { file: path, args: ['--version'], verbatim: false };
+}
+
+/** Which model provider an OpenCode office is pointed at. `local` is the
+ *  vLLM server on this machine; `anthropic` / `openai` are cloud providers
+ *  reached with a stored API key; `other` is anything else in opencode.json. */
+export type OpencodeProviderKind = 'local' | 'anthropic' | 'openai' | 'other';
+
+export interface OpencodeProviderConfig {
+  kind: OpencodeProviderKind;
+  /** Local vLLM base URL; the app's default (OPENCODE_VLLM_BASE_URL) when unset. */
+  baseUrl?: string;
+  /** A provider API key is in the secret store (Anthropic/OpenAI). */
+  hasKey?: () => boolean;
+}
+
+/** Which model provider an OpenCode office's god model points at: the
+ *  `providerID` of its `provider/model` ref (`local`, `anthropic`,
+ *  `openai`, anything else). A bare id or no model is the local vLLM. */
+export function opencodeProviderKindForModel(model: string | undefined): OpencodeProviderKind {
+  const id = opencodeModelRef(model ?? '').providerID;
+  return id === 'local' ? 'local' : id === 'anthropic' ? 'anthropic' : id === 'openai' ? 'openai' : 'other';
+}
+
+/** Whether the provider is configured at all. The local provider always is:
+ *  the app writes it into the generated opencode.json itself, and whether the
+ *  server behind it answers is the live reachability check, not config. A
+ *  cloud provider is configured only when its key is stored. There is NO
+ *  account sign-in for OpenCode. */
+export function opencodeProviderConfigured(cfg: OpencodeProviderConfig): boolean {
+  if (cfg.kind === 'local') return true;
+  if (cfg.kind === 'anthropic' || cfg.kind === 'openai') return cfg.hasKey?.() ?? false;
+  return false;
+}
+
+export type OpencodeSetupDetail = 'missing' | 'version-unreadable' | 'provider-unconfigured' | 'provider-unreachable';
+
+/** Where OpenCode stands, for the Get Michael ready step: the CLI, its
+ *  version, and the model provider behind it. `providerReachable` is null
+ *  when the provider is not probed live (cloud keys: presence is the check —
+ *  the key itself was validated when it was saved). */
+export interface OpencodeSetupStatus {
+  applies: boolean;
+  /** Michael runs on another engine, but a team member on OpenCode could
+   *  not start for want of it: the step and the card apply to the team. */
+  forTeam?: boolean;
+  installed: boolean;
+  version?: string;
+  /** `opencode --version` answered with a version. */
+  versionOk: boolean;
+  provider: OpencodeProviderKind;
+  providerConfigured: boolean;
+  providerReachable: boolean | null;
+  /** Michael cannot start until this is done. */
+  needed: boolean;
+  detail?: OpencodeSetupDetail;
+}
+
+/** The part of `fetch` the provider check uses: the global `fetch` in the
+ *  app (or Electron's `net.fetch`, which follows the system proxy). */
+export type ModelsFetch = (url: string, init: { method: string; signal: AbortSignal }) => Promise<{ status: number }>;
+
+/** Ask the provider whether it answers (`GET <baseUrl>/models`). A network
+ *  error, no answer within timeoutMs (5 s), or a non-2xx status is
+ *  unreachable: the model server is down, not OpenCode. */
+export async function checkOpencodeProviderEndpoint(
+  baseUrl: string,
+  fetchFn: ModelsFetch = globalThis.fetch as unknown as ModelsFetch,
+  timeoutMs = 5_000
+): Promise<{ reachable: boolean; status?: number }> {
+  try {
+    const res = await fetchFn(`${baseUrl.replace(/\/$/, '')}/models`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    return { reachable: res.status >= 200 && res.status < 300, status: res.status };
+  } catch {
+    return { reachable: false };
+  }
+}
+
+/** Where OpenCode stands, from what main can see. The facts come in as
+ *  functions so this decision runs without Electron. */
+export async function readOpencodeSetupStatus(i: {
+  /** Michael's engine is OpenCode (setup's pick, or the saved one). */
+  isOpencode: boolean;
+  /** A team member on OpenCode could not start for want of it (Michael may
+   *  be on another engine): the step and the card apply to the team. */
+  teamNeedsOpencode?: boolean;
+  /** Where `opencode` resolves, or null when it is not installed. */
+  opencodePath: string | null;
+  /** `opencode --version`, parsed; null when unreadable. */
+  versionOf: (path: string) => Promise<string | null>;
+  /** The model provider this office is pointed at. */
+  provider: OpencodeProviderConfig;
+  /** The fetch the local-provider probe uses (injectable for tests). */
+  fetchFn?: ModelsFetch;
+}): Promise<OpencodeSetupStatus> {
+  const provider = i.provider.kind;
+  const providerConfigured = opencodeProviderConfigured(i.provider);
+  if (!i.isOpencode && !i.teamNeedsOpencode) {
+    return { applies: false, installed: true, versionOk: true, provider, providerConfigured, providerReachable: null, needed: false };
+  }
+  const team = !i.isOpencode ? { forTeam: true } : {};
+  if (!i.opencodePath) {
+    return { applies: true, ...team, installed: false, versionOk: false, provider, providerConfigured, providerReachable: null, needed: true, detail: 'missing' };
+  }
+  const version = await i.versionOf(i.opencodePath);
+  if (!version) {
+    return { applies: true, ...team, installed: true, versionOk: false, provider, providerConfigured, providerReachable: null, needed: true, detail: 'version-unreadable' };
+  }
+  if (!providerConfigured) {
+    return { applies: true, ...team, installed: true, version, versionOk: true, provider, providerConfigured: false, providerReachable: null, needed: true, detail: 'provider-unconfigured' };
+  }
+  // The local provider is only real when its server answers: a vLLM that is
+  // not running leaves `opencode serve` with no model to call.
+  if (provider === 'local') {
+    const { reachable } = await checkOpencodeProviderEndpoint(i.provider.baseUrl ?? OPENCODE_VLLM_BASE_URL, i.fetchFn);
+    if (!reachable) {
+      return { applies: true, ...team, installed: true, version, versionOk: true, provider, providerConfigured: true, providerReachable: false, needed: true, detail: 'provider-unreachable' };
+    }
+    return { applies: true, ...team, installed: true, version, versionOk: true, provider, providerConfigured: true, providerReachable: true, needed: false };
+  }
+  return { applies: true, ...team, installed: true, version, versionOk: true, provider, providerConfigured: true, providerReachable: null, needed: false };
+}
+
+/** The OpenCode status in the shape the Get Michael ready rows already
+ *  speak (installed / signed in / needed): OpenCode has no sign-in, so a
+ *  ready provider reads as signed in and a blocked one as signed out — the
+ *  phase logic then blocks exactly when the provider does. The blocking
+ *  reason rides in `detail` for the provider row; a missing CLI needs none
+ *  (installed: false already says so). */
+export function opencodeStatusToEngineStatus(s: OpencodeSetupStatus): EngineSetupStatus {
+  return {
+    applies: s.applies,
+    ...(s.forTeam ? { forTeam: true } : {}),
+    provider: 'opencode',
+    installed: s.installed,
+    signedIn: s.needed ? false : true,
+    needed: s.needed,
+    ...(s.detail && s.detail !== 'missing' ? { detail: s.detail } : {})
+  };
 }
 
 /** Start the install only when Claude is missing and no install is running:

@@ -28,6 +28,16 @@ export function EngineSetupCard({ status }: { status: EngineSetupStatus | null }
   };
   // Michael on another engine: the card speaks for the team members on Claude.
   const title = status.forTeam ? t('engineSetup.cardTitleTeam') : t('engineSetup.cardTitle', { godName });
+  // The subtitle names what is actually missing: for OpenCode that is the
+  // CLI, the model provider, or its version — never a Claude account.
+  const subtitle = status.provider === 'opencode'
+    ? (!status.installed
+      ? t('engineSetup.cardNotInstalledOpencode')
+      : status.detail === 'provider-unreachable' ? t('engineSetup.providerUnreachable')
+      : status.detail === 'provider-unconfigured' ? t('engineSetup.providerUnconfigured')
+      : status.detail === 'version-unreadable' ? t('engineSetup.versionUnreadable')
+      : t('engineSetup.providerOpencode'))
+    : (status.installed ? t('engineSetup.cardSignedOut') : t('engineSetup.cardNotInstalled'));
 
   return (
     <>
@@ -37,7 +47,7 @@ export function EngineSetupCard({ status }: { status: EngineSetupStatus | null }
       }}>
         <div style={{ fontSize: 13, fontWeight: 600, lineHeight: '18px', color: 'var(--cth-ink)' }}>{title}</div>
         <div style={{ marginTop: 2, fontSize: 12.5, lineHeight: '18px', color: 'var(--cth-ink-2)' }}>
-          {status.installed ? t('engineSetup.cardSignedOut') : t('engineSetup.cardNotInstalled')}
+          {subtitle}
         </div>
         <div style={{ marginTop: 10 }}>
           <PixelButton variant="primary" size="sm" onClick={() => setOpen(true)}>{t('engineSetup.cardAction', { godName })}</PixelButton>
@@ -49,7 +59,7 @@ export function EngineSetupCard({ status }: { status: EngineSetupStatus | null }
           onClose={done}
           footer={<PixelButton variant="primary" size="md" onClick={done}>{ready ? t('engineSetup.done') : t('common.close')}</PixelButton>}
         >
-          <GetMichaelReady onReadyChange={setReady} />
+          <GetMichaelReady provider={status.provider} onReadyChange={setReady} />
         </Dialog>
       )}
     </>
