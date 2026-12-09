@@ -18,7 +18,12 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentFolderPolicy } from '../shared/folderAccess';
+import {
+  deniedPathsFromPolicy,
+  opencodePermissionMap,
+  type AgentFolderPolicy,
+  type OpencodeVetoScope
+} from '../shared/folderAccess';
 
 /** Pinned: the Qwen4 adapter previews were evaluated on 2.2.7, and the 2.x
  *  server API is experimental. Do not float this. */
@@ -83,22 +88,25 @@ export interface OpencodePermissions {
 }
 
 /**
- * The OpenCode permission map for one agent. File and shell tools are
- * allowed inside the agent's own folders (the folder walls are enforced by
- * the veto list in `opencodeDeniedPaths` and, from Phase 4, by a plugin);
- * the web is denied for everyone except Research, the office's only agent
- * with internet access.
+ * The OpenCode permission map for one agent. The single source of truth is
+ * `opencodePermissionMap` in `src/shared/folderAccess.ts` (the folder
+ * policy's OpenCode translation, Phase 4); this wrapper keeps the
+ * Phase 2 import site.
  */
 export function opencodePermissions(isResearch: boolean): OpencodePermissions {
-  return {
-    edit: 'allow',
-    bash: 'allow',
-    read: 'allow',
-    glob: 'allow',
-    grep: 'allow',
-    webfetch: isResearch ? 'allow' : 'deny',
-    websearch: isResearch ? 'allow' : 'deny'
-  };
+  return opencodePermissionMap(isResearch);
+}
+
+/** The env var carrying the plugin veto's granted-folder list
+ *  (`HIVE_ALLOWED_DIRS`, JSON `{read, write, denied}` — see
+ *  `opencodeVetoEnvValue`). The plugin reads it at setup; when it is
+ *  absent or unparseable the plugin falls back to the server's cwd and
+ *  the agent folder only. */
+export const OPENCODE_VETO_ENV_VAR = 'HIVE_ALLOWED_DIRS';
+
+/** Serialises a veto scope for `OPENCODE_VETO_ENV_VAR`. */
+export function opencodeVetoEnvValue(scope: OpencodeVetoScope): string {
+  return JSON.stringify({ read: scope.read, write: scope.write, denied: scope.denied });
 }
 
 export interface OpencodeAgentOptions {
@@ -113,8 +121,14 @@ export interface OpencodeAgentOptions {
   /** Override for the local vLLM base URL (tests / a non-default install). */
   providerBaseUrl?: string;
   /** The folder policy for this agent, when known: its deny lists become
-   *  the veto paths the Phase 4 plugin will enforce. */
+   *  the veto paths the Phase 4 plugin enforces. */
   folderPolicy?: AgentFolderPolicy;
+  /** The granted-folder list the Phase 4 plugin vetoes against, computed by
+   *  `hive.ensureAgent()` from the folder policy and the spawn's folders
+   *  (`opencodeVetoScope` in `src/shared/folderAccess.ts`). Recorded in
+   *  the generated `opencode.json`'s `_hive` block so the scope is visible
+   *  next to the config, and carried to the server as `HIVE_ALLOWED_DIRS`. */
+  vetoScope?: OpencodeVetoScope;
 }
 
 /**
@@ -162,26 +176,19 @@ export function buildOpencodeConfig(opts: OpencodeAgentOptions): Record<string, 
  * The absolute paths this agent must never touch, derived from its folder
  * policy (Claude sandbox deny lists + permission deny rules, which name
  * absolute folders). OpenCode has no per-path permission in `opencode.json`,
- * so this list is carried for the Phase 4 veto plugin; until then it is
- * recorded here and in the generated `opencode.json`'s `_hive` block so the
- * gap is visible, not silent.
+ * so this list is carried for the Phase 4 veto plugin — as the plugin's
+ * shell-text denylist (`HIVE_ALLOWED_DIRS`'s `denied`, alongside the
+ * allowlist in `opencodeVetoScope`) — and recorded in the generated
+ * `opencode.json`'s `_hive` block so the gap is visible, not silent.
  *
  * NOTE: the `_hive` block is app metadata, not an OpenCode field — OpenCode
  * ignores unknown top-level keys.
+ *
+ * Single source of truth: `deniedPathsFromPolicy` in
+ * `src/shared/folderAccess.ts`.
  */
 export function opencodeDeniedPaths(policy: AgentFolderPolicy | undefined): string[] {
-  if (!policy) return [];
-  const out = new Set<string>();
-  for (const p of [...policy.sandbox.denyRead, ...policy.sandbox.denyWrite]) {
-    if (p) out.add(p);
-  }
-  // Permission deny rules are `Read(//abs/path/**)` / `Edit(//abs/path)`:
-  // keep only the absolute path they name, when one can be read off.
-  for (const r of policy.deny) {
-    const m = /^\w+\(\/{1,2}(.+?)(?:\/\*\*)?\)$/.exec(r);
-    if (m) out.add(`/${m[1]}`);
-  }
-  return [...out].sort();
+  return deniedPathsFromPolicy(policy);
 }
 
 function agentFileText(opts: OpencodeAgentOptions): string {
@@ -221,7 +228,7 @@ function agentsMdText(opts: OpencodeAgentOptions): string {
 export function generateOpencodeAgentFiles(dir: string, opts: OpencodeAgentOptions): string[] {
   const config = buildOpencodeConfig(opts);
   const denied = opencodeDeniedPaths(opts.folderPolicy);
-  const withHive = { ...config, _hive: { agentId: opts.agentId, deniedPaths: denied } };
+  const withHive = { ...config, _hive: { agentId: opts.agentId, deniedPaths: denied, ...(opts.vetoScope ? { allowedDirs: opts.vetoScope } : {}) } };
   const agentDir = join(dir, '.opencode', 'agent');
   mkdirSync(agentDir, { recursive: true });
   const files: Array<[string, string]> = [

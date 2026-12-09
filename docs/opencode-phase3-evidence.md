@@ -23,6 +23,15 @@ token-count testing.
   `ctx.permission.hook("evaluate")`). The v1 style (bare exported function)
   is evaluated but never called by 2.2.7. Files in `.opencode/plugin/`
   (singular) ARE evaluated, so the task-specified install path works.
+
+  **Correction, Phase 4 (2026-12-09, see
+  `docs/opencode-phase4-evidence.md` §1): the sentence above is wrong
+  for the config-dir layout. With `OPENCODE_CONFIG_DIR` set, 2.2.7 loads
+  plugins from `<configDir>/plugin/` and does NOT load
+  `<configDir>/.opencode/plugin/` — the Phase 3 acceptance passed only
+  because its fixture happened to carry a second copy at `plugin/hive.js`.
+  The installer now writes `<agentDir>/plugin/hive.js`. The rest of this
+  section (the `Plugin.define` API, events, routes) is unaffected.**
 - There are NO `session.created` / `session.idle` events. A turn starts
   with `session.execution.started` and ends with
   `session.execution.succeeded` / `session.execution.failed`; tokens/cost

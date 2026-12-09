@@ -42,7 +42,7 @@ import {
 } from '../shared/memoryIndex';
 import { localDay } from '../shared/messageView';
 import { OwnerNotes } from './ownerNotes';
-import { FOLDER_READ_TOOLS, FOLDER_WRITE_TOOLS, type AgentFolderPolicy } from '../shared/folderAccess';
+import { FOLDER_READ_TOOLS, FOLDER_WRITE_TOOLS, opencodeVetoScope, type AgentFolderPolicy } from '../shared/folderAccess';
 import { STOP_FAILURE_MATCHER } from '../shared/officeBreak';
 import {
   existsSync, mkdirSync, readFileSync, writeFileSync, renameSync,
@@ -104,7 +104,7 @@ import { DURABLE_OPS, isHeldRename, NO_SYNC_OPS, NO_WAIT_OPS, RENAME_RETRY_MS, s
 import { appendHiveFile, isInside, plainFolderBelow, readHiveText, writeHiveFile } from './hiveFile';
 import { exitCause } from '../shared/agentExit';
 import { TELEMETRY_TOKEN_HEADER } from './telemetry';
-import { generateOpencodeAgentFiles, opencodeServeArgs, opencodeServerPort, OPENCODE_DEFAULT_CONTEXT_LIMIT } from './opencodeConfig';
+import { generateOpencodeAgentFiles, opencodeServeArgs, opencodeServerPort, OPENCODE_DEFAULT_CONTEXT_LIMIT, OPENCODE_VETO_ENV_VAR, opencodeVetoEnvValue } from './opencodeConfig';
 import { installOpencodePlugin } from './opencodeBridge';
 
 /** A thread id an agent wrote, kept only when it is a plain token. */
@@ -1529,9 +1529,33 @@ export class HiveManager {
     // bootstrap. Resume is by serve session id (`ses_...`, recorded by
     // recordSession), not a CLI flag. No Claude settings file is written
     // for these agents.
+    //
+    // Phase 4 folder veto (docs/designs/opencode.md §4): OpenCode has no
+    // sandbox, so the granted-folder list rides to the plugin as
+    // HIVE_ALLOWED_DIRS (opencodeVetoScope: the agent's working folder, its
+    // hive folder, the owner-named read folders and knowledge folder from
+    // the folder policy, and the extra writable folders — MemPalace palace,
+    // triage, its own scratch folder — as allowRead/allowWrite in the
+    // plugin, never in a Claude settings.json). The same list is recorded
+    // in opencode.json's `_hive` block. The HookServer's folderCheck still
+    // judges the fine-grained rules when reachable, so the spawn also
+    // records the write roots and the member wall for it below — an
+    // OpenCode member's MemPalace/triage writes must not be refused by a
+    // layer that never heard of them.
     if (meta.provider === 'opencode') {
       const prompt = this.injectedPrompt(meta, dir, root, opts.knowledgeGraph ?? false, opts.kgCliPath, opts.businessFolder, opts.docTextCliPath, opts.kgRoot, opts.meaningSearch, opts.business);
       this._injectedPrompts.set(meta.id, prompt);
+      const peers = Object.values(reg.agents ?? {}).filter((a) => a.id !== meta.id && !a.isGod);
+      const vetoScope = opencodeVetoScope({
+        agent: { isGod: !!meta.isGod, cwd: meta.cwd ?? dir },
+        agentDir: dir,
+        hiveRoot: root,
+        extraWritableDirs: opts.extraWritableDirs,
+        knowledgeRoot: opts.kgRoot,
+        policy: opts.folderPolicy,
+        peerWorkFolders: peers.map((a) => a.cwd).filter((c): c is string => !!c),
+        peerAgentFolders: peers.map((a) => join(root, 'agents', a.id))
+      });
       generateOpencodeAgentFiles(dir, {
         agentId: meta.id,
         role,
@@ -1539,8 +1563,12 @@ export class HiveManager {
         model: meta.model ?? providerPreset('opencode').recommendedOrchestratorModel,
         isResearch: meta.id === RESEARCH_ID,
         isGod: !!meta.isGod,
-        folderPolicy: opts.folderPolicy
+        folderPolicy: opts.folderPolicy,
+        vetoScope
       });
+      this.writableAtStart.set(meta.id, vetoScope.write);
+      if (opts.folderPolicy?.walledMembers) this.walledAtStart.set(meta.id, opts.folderPolicy.walledMembers);
+      else this.walledAtStart.delete(meta.id);
       // Phase 3 lifecycle bridge: the hive plugin (opencodeBridge.ts) is
       // installed into the agent folder on every spawn, and the server's
       // process env carries the HookServer socket + seal so the plugin can
@@ -1558,6 +1586,19 @@ export class HiveManager {
       const sock = this.sockPath();
       if (sock) env.HIVE_SOCK = sock;
       env.OPENCODE_CONTEXT_LIMIT = String(OPENCODE_DEFAULT_CONTEXT_LIMIT);
+      // Phase 4 folder veto: the granted-folder list for the plugin.
+      env[OPENCODE_VETO_ENV_VAR] = opencodeVetoEnvValue(vetoScope);
+      // `opencode serve` reads its config ONLY from its working directory
+      // and its config directory — the PTY below runs it with cwd = the
+      // member's working folder, so without this the agent file, the
+      // role's permission map and the hive plugin in the agent folder
+      // never load (probed live, Phase 4: a session created with agent
+      // "Sales" fails every turn with `Agent not found: "Sales"` when the
+      // server's cwd holds no config, and succeeds with
+      // OPENCODE_CONFIG_DIR pointed at the agent folder). The server's
+      // cwd stays the working folder: the tools resolve relative paths
+      // there, and the plugin reports that cwd on its frames.
+      env.OPENCODE_CONFIG_DIR = dir;
       const port = opencodeServerPort(meta.id);
       env.OPENCODE_PORT = String(port);
       env.OPENCODE_SERVER_DIR = dir;

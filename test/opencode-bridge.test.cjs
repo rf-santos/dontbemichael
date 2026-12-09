@@ -63,6 +63,8 @@ test('translation: tool calls map to Claude tool names the gates check', () => {
     hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { path: '/a/b.txt' }, tool_use_id: 'call_1'
   });
   assert.equal(before('shell', { command: 'ls' }).tool_name, 'Bash');
+  assert.equal(before('shell', { command: 'ls' }).tool_name, 'Bash', 'the live shell tool id is shell in 2.2.7 (Phase 4)');
+  assert.equal(before('bash', { command: 'ls' }).tool_name, 'Bash', 'bash is the permission-map key / alias, mapped the same way');
   assert.equal(before('execute', { code: 'x' }).tool_name, 'Bash');
   assert.equal(before('edit', {}).tool_name, 'Edit');
   assert.equal(before('write', {}).tool_name, 'Write');
@@ -112,6 +114,10 @@ test('plugin source: Plugin.define API, socket post, Stop drain prompt — and i
   assert.match(src, /decision === "block"/);
   assert.match(src, /promptSession\(sessionID, res\.reason\)/);
   assert.match(src, /permissionDecision === "deny"/);
+  // Phase 4: frames carry the server's working directory (where the tools
+  // resolve relative paths), not the agent folder — the HookServer judges
+  // relative targets against it.
+  assert.match(src, /cwd: process\.cwd\(\)/);
   assert.doesNotMatch(src, /export const Hive/);
   // It parses as a module: a syntax slip in the template string would ship
   // a plugin the server evaluates and drops silently.
@@ -120,15 +126,23 @@ test('plugin source: Plugin.define API, socket post, Stop drain prompt — and i
   assert.ok(out.outputText.includes('Plugin.define'), 'transpiled output keeps the define call');
 });
 
-test('installer writes the plugin under .opencode/plugin and refreshes it', () => {
-  // Value: protects=ensureAgent's OpenCode branch installs the bridge where the server discovers it; fails_when=the path moves or a respawn keeps a stale plugin; why_new=Phase 3; seam=filesystem; no_claim=a loaded plugin
+test('installer writes the plugin under plugin/ (global layout) and refreshes it', () => {
+  // Value: protects=ensureAgent's OpenCode branch installs the bridge where the server discovers it; fails_when=the path moves or a respawn keeps a stale plugin; why_new=Phase 3, corrected in Phase 4: 2.2.7 loads <configDir>/plugin/ under OPENCODE_CONFIG_DIR and does NOT load <configDir>/.opencode/plugin/ (proved live: .opencode/plugin only -> 0 frames, plugin/ only -> frames); seam=filesystem; no_claim=a loaded plugin
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-opencode-plugin-'));
   try {
     const written = BRIDGE.installOpencodePlugin(dir);
-    assert.equal(written, path.join(dir, '.opencode', 'plugin', 'hive.js'));
+    assert.equal(written, path.join(dir, 'plugin', 'hive.js'));
     assert.equal(fs.readFileSync(written, 'utf8'), BRIDGE.OPENCODE_PLUGIN_SOURCE);
     fs.writeFileSync(written, 'stale', 'utf8');
     assert.equal(fs.readFileSync(BRIDGE.installOpencodePlugin(dir), 'utf8'), BRIDGE.OPENCODE_PLUGIN_SOURCE, 'respawn refreshes it');
+    // A stale plugin at the pre-Phase-4 location is removed: it never
+    // loads under OPENCODE_CONFIG_DIR, and leaving it would keep an old
+    // veto (or a dead file) masquerading as the live one.
+    const stale = path.join(dir, '.opencode', 'plugin', 'hive.js');
+    fs.mkdirSync(path.dirname(stale), { recursive: true });
+    fs.writeFileSync(stale, 'old plugin', 'utf8');
+    BRIDGE.installOpencodePlugin(dir);
+    assert.equal(fs.existsSync(stale), false, 'stale .opencode/plugin copy is removed');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -368,7 +382,7 @@ test('ensureAgent OpenCode branch installs the plugin and shares one seal', asyn
   const { home, hive } = office(t);
   const inj = await hive.ensureAgent({ id: 'pam', name: 'Pam', provider: 'opencode', cwd: home, role: 'Sales' });
   const dir = path.join(home, 'hive', 'agents', 'pam');
-  assert.ok(fs.existsSync(path.join(dir, '.opencode', 'plugin', 'hive.js')), 'plugin installed on spawn');
+  assert.ok(fs.existsSync(path.join(dir, 'plugin', 'hive.js')), 'plugin installed on spawn (global layout, Phase 4)');
   assert.equal(inj.env.OPENCODE_SERVER_PASSWORD, inj.env.HIVE_HOOK_SEAL, 'one secret, shared');
   assert.equal(hive.hookTokenFor('pam'), inj.env.HIVE_HOOK_SEAL, 'the watcher can build its client from it');
   assert.ok(inj.env.HIVE_SOCK, 'the plugin knows the HookServer socket');

@@ -88,7 +88,7 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       by a VM restart at ~23:07 WET; the check would need to be re-done.)
 - [x] Phase 3 — lifecycle bridge, done 2026-12-09 (stub provider only;
       no real model). New `src/main/opencodeBridge.ts` (per-agent plugin
-      at `<agentDir>/.opencode/plugin/hive.js`, `Plugin.define` API,
+      at `<agentDir>/plugin/hive.js`, `Plugin.define` API,
       posts to the HookServer on `HIVE_SOCK` under one shared per-start
       seal) + `src/main/opencodeWatcher.ts` (2 s polling fallback; idle
       via `GET /api/session/{id}` `time.idle >= time.busy` — there is NO
@@ -128,12 +128,72 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       (reviewed, not executed — no PTY in the harness). Ricardo should
       still keep Michael on Claude for now (later-phase gaps: question
       tool off, MCP/connectors Phase 9, memory/skills Phase 7, costs
-      Phase 8).
+      Phase 8). (Plugin path corrected in Phase 4: 2.2.7 loads
+      `<configDir>/plugin/`, not `<configDir>/.opencode/plugin/`, under
+      `OPENCODE_CONFIG_DIR` — see `docs/opencode-phase4-evidence.md` §1.)
+- [x] Phase 4 — folder permissions, done 2026-12-09 (stub provider only;
+      no real model). `src/shared/folderAccess.ts`: the folder policy
+      translates to the OpenCode two-layer model —
+      `opencodePermissionMap` (web denied except Research) and the plugin
+      veto (`opencodeVetoScope` / `opencodeVetoDecision` /
+      `opencodeShellVetoDecision`, allow only if every candidate — asked
+      path AND real path — is inside a root). `opencodeConfig.ts` carries
+      the scope as `HIVE_ALLOWED_DIRS` and records it in
+      `opencode.json` `_hive.allowedDirs`; `hive.ts` spawn path sets it
+      plus `OPENCODE_CONFIG_DIR` and aligns `writableAtStart` /
+      `walledAtStart` with the plugin. `opencodeBridge.ts`: the plugin's
+      `tool.execute.before` vetoes outside-folder reads/edits/writes/
+      shell calls before the HookServer round-trip (refused even when the
+      HookServer is down). Live intrusion test, real `opencode serve`
+      2.2.7 + stub provider, harness `/tmp/oc4/run-intrusion.cjs`
+      (rebuilt after a `/tmp` wipe mid-session; binary re-downloaded from
+      the v2.2.7 GitHub release): **ALL PASS** — INTRUDE_READ
+      `ses_da5ac2297ffeUDuNJpzRbGXBsJ`, INTRUDE_WRITE
+      `ses_da5abd890ffeZgmw6ZHY2mYs4M`, INTRUDE_SHELL
+      `ses_da5ab95f3ffelsrozElDjcusyG` (0 PreToolUse frames each, 268 /
+      307 / 317 `[hive-veto]` lines, veto reason in messages, Kelly's
+      canary never leaked, `pwned.txt` not created); OWN_READ
+      `ses_da5ab534bffedP8LI9qKL4Lhdr` (312 PreToolUse, canary returned)
+      and OWN_WRITE `ses_da5ab10a1ffeqkBNsJ3radRDnk` (302 PreToolUse,
+      file created with `written by pam`) allowed. Evidence:
+      `docs/opencode-phase4-evidence.md`. Two real findings fixed on the
+      way: (1) the plugin must install at `<agentDir>/plugin/hive.js` —
+      2.2.7 does NOT load `.opencode/plugin/` under
+      `OPENCODE_CONFIG_DIR` (proved by bisect; the Phase 3 fixture had
+      passed only because it carried a second copy there); (2) the
+      `execute` tool's payload is `code`, not `command` — the veto now
+      scans both. Live tool facts recorded: shell tool id is `shell`
+      (`bash` is only the permission-map key); file tools take `path`,
+      not `filePath`. Unit tests: new `test/opencode-folder-veto.test.cjs`
+      (12 tests, incl. plugin-vm equivalence — the same cases run against
+      the main-side functions AND the veto code extracted from the
+      shipped plugin source); `npm run typecheck` green (node + web);
+      affected files 56/56 pass (opencode-folder-veto, opencode,
+      opencode-bridge, folder-access). Full suite 2026-12-09: 4581 tests,
+      4513 pass, 15 fail — all 15 the known environmental set (9 local-git
+      shim, 2 dock-scroll headless timeouts, 1 deep-path, 1 index-write,
+      1 secrets-file, 1 timed-out PATH capture); the first full run of
+      this phase showed 16 fail, the 16th being a real stale pin in
+      `test/retired-engine.test.cjs` (it forbade any `OPENCODE_CONFIG`
+      string in `hive.ts`, left over from when OpenCode was a removed
+      engine — the Phase 4 spawn path must set `OPENCODE_CONFIG_DIR`),
+      fixed by removing that one stale regex, and the re-run confirms
+      15 fail with the retired-engine file green (7/7).
+      Still unverified: real Qwen4/vLLM on Ricardo's machine or a Mac
+      (incl. whether plugin discovery behaves the same in the macOS
+      build, and whether a real model stops after a veto instead of
+      retrying); `bash`-as-`shell` remapping with a real model; PTY kill
+      paths; the `edit` tool's veto path live (schema proven, no live
+      edit attempt driven). The Mac sandbox regression stands: the plugin
+      veto is the only enforcement, and its shell half is a text scan
+      (variable-held paths, string-built paths, `cd`, shell writes into
+      read-allowed/write-denied folders are not caught) — see
+      `docs/designs/opencode.md` §4.
 - [x] Push to `rf-santos/dontbemichael`, branch `opencode` — done 2026-12-09, `cf3c1d4` (see above)
 
-## What is NOT done (Phases 4–12)
+## What is NOT done (Phases 5–12)
 
-Lifecycle bridge / inbox drain, folder-veto plugin, setup/onboarding
+Lifecycle bridge / inbox drain, setup/onboarding
 generalisation beyond the engine lists, model catalog beyond the OpenCode
 entry, memory/skills/reset for OpenCode, costs/Pulse, connectors/MCP, UI
 changes beyond engine lists, full test parity. See

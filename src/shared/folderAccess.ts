@@ -574,13 +574,17 @@ export function folderToolTarget(tool: string, input: unknown, cwd: string | und
  *  member's folder (owner, eng review D2, 2026-11-07). */
 export const WINDOWS_SHELL_WALL = 'On Windows the app cannot keep your shell commands inside your own folders, so a command that names another team member\'s folder is not run. Ask that teammate for what you need, or tell Michael.';
 
-/** Windows has no shell sandbox (#187), so a member's shell command is judged
- *  by its text: one naming another member's folder, by full path or as a
- *  sibling ("..\\Sales"), is refused. Text can be walked around (a variable
- *  holding the path), so this narrows the gap, it does not close it. Other
- *  platforms answer "allow": their sandbox holds the shell. */
-export function windowsShellWallDecision(platform: string, command: unknown, peers: string[], ownFolders: string[]): { deny: boolean; reason?: string } {
-  if (platform !== 'win32' || typeof command !== 'string' || !command.trim()) return { deny: false };
+/** Whether a shell command's text names one of `peers` (another member's
+ *  folder, a denied folder), by full path or as a sibling ("../Sales").
+ *  Platform-agnostic core: Windows uses it through
+ *  `windowsShellWallDecision`, OpenCode through
+ *  `opencodeShellVetoDecision` (its shell has no sandbox on any platform).
+ *  A peer inside one of the agent's own folders is not a peer at all (its
+ *  own folder sits inside the business folder, which the deny lists name).
+ *  Text can be walked around (a variable holding the path), so this narrows
+ *  the gap, it does not close it. */
+export function shellCommandNamesFolder(command: unknown, peers: string[], ownFolders: string[]): boolean {
+  if (typeof command !== 'string' || !command.trim()) return false;
   const norm = (s: string): string => s.replace(/["'`]/g, '').replace(/\\+/g, '/').replace(/\/+/g, '/').toLowerCase();
   const text = norm(command);
   const own = ownFolders.filter(Boolean).map((f) => norm(f).replace(/\/$/, ''));
@@ -596,7 +600,296 @@ export function windowsShellWallDecision(platform: string, command: unknown, pee
       }
       return false;
     };
-    if (at(p) || (base && at(`../${base}`))) return { deny: true, reason: WINDOWS_SHELL_WALL };
+    if (at(p) || (base && at(`../${base}`))) return true;
   }
-  return { deny: false };
+  return false;
+}
+
+/** Windows has no shell sandbox (#187), so a member's shell command is judged
+ *  by its text: one naming another member's folder, by full path or as a
+ *  sibling ("..\\Sales"), is refused. Text can be walked around (a variable
+ *  holding the path), so this narrows the gap, it does not close it. Other
+ *  platforms answer "allow": their sandbox holds the shell. */
+export function windowsShellWallDecision(platform: string, command: unknown, peers: string[], ownFolders: string[]): { deny: boolean; reason?: string } {
+  if (platform !== 'win32') return { deny: false };
+  return shellCommandNamesFolder(command, peers, ownFolders)
+    ? { deny: true, reason: WINDOWS_SHELL_WALL }
+    : { deny: false };
+}
+
+// ─── OpenCode folder enforcement (Phase 4) ───────────────────────────────
+// OpenCode has no per-directory sandbox, so the folder policy
+// (`folderPolicy`, which today produces Claude Code's `sandbox.filesystem`
+// + permission deny rules) is translated into OpenCode's two-layer model:
+//
+//   (a) the per-agent `opencode.json` permission map
+//       (`opencodePermissionMap`): file/shell tools allowed, the web denied
+//       for everyone except Research — the first wall, enforced by
+//       OpenCode itself before any tool runs; and
+//   (b) the plugin veto (`opencodeVetoDecision` /
+//       `opencodeShellVetoDecision`): the hive plugin
+//       (`src/main/opencodeBridge.ts`) refuses any file-tool call outside
+//       the agent's own folders, locally, before the HookServer round-trip
+//       — so a folder violation is refused even when the HookServer is
+//       down, closing the fail-open gap the Phase 3 bridge documents.
+//       The HookServer's `folderCheck` (folderDecision, member/research
+//       walls, credential files) still runs when reachable, as the second
+//       opinion on the fine-grained rules this allowlist cannot express.
+//
+// The veto is an ALLOWLIST, not the policy's denylist: a read or write is
+// allowed only inside the agent's working folder, its hive folder, the
+// folders the owner named for its job (read-only), the knowledge folder,
+// and the extra writable folders the spawn named (MemPalace palace,
+// triage, its own scratch folder); Michael additionally reads the team
+// folders and writes the hive top. Everything else — another member's
+// folder, the app's private folder, credential files, the engine's
+// session records — is outside the list, so it needs no rule of its own.
+//
+// Path handling matches the rest of this file: lexical `resolve` (so `..`
+// traversal is judged on the path it lands on), judged both as asked and
+// as the file it really is when a `resolveReal` is supplied. Symlinks are
+// NOT resolved by the lexical check alone — the plugin resolves them at
+// runtime (nearest existing ancestor) and the HookServer's folderCheck
+// does the same; a caller that passes no `resolveReal` gets the lexical
+// answer only, and the tests pin exactly that.
+
+/** The OpenCode permission map for one agent (opencode.json `permission`).
+ *  File and shell tools are allowed inside the agent's own folders (the
+ *  folder walls are enforced by the plugin veto); the web is denied for
+ *  everyone except Research, the office's only agent with internet access.
+ *  `src/main/opencodeConfig.ts` re-exports this as `opencodePermissions`. */
+export function opencodePermissionMap(isResearch: boolean): {
+  edit: 'allow' | 'deny';
+  bash: 'allow' | 'deny';
+  read: 'allow' | 'deny';
+  glob: 'allow' | 'deny';
+  grep: 'allow' | 'deny';
+  webfetch: 'allow' | 'deny';
+  websearch: 'allow' | 'deny';
+} {
+  return {
+    edit: 'allow',
+    bash: 'allow',
+    read: 'allow',
+    glob: 'allow',
+    grep: 'allow',
+    webfetch: isResearch ? 'allow' : 'deny',
+    websearch: isResearch ? 'allow' : 'deny'
+  };
+}
+
+/** The absolute paths a folder policy keeps an agent from READING: its
+ *  sandbox denyRead list plus the absolute paths its `Read` permission
+ *  deny rules name. The plugin veto's shell-text denylist is built from
+ *  these, not from all denials: a folder denied only for writing (a team
+ *  folder for Michael, the app's locked folders) may still be named by a
+ *  shell command that only reads it, and the text scan cannot tell a read
+ *  from a write — so write-only denials stay out, and the gap (a shell
+ *  write into a read-allowed, write-denied folder) is documented in
+ *  docs/opencode-phase4-evidence.md, not hidden. */
+export function deniedReadPathsFromPolicy(policy: AgentFolderPolicy | undefined): string[] {
+  if (!policy) return [];
+  const out = new Set<string>();
+  for (const p of policy.sandbox.denyRead) {
+    if (p) out.add(p);
+  }
+  for (const r of policy.deny) {
+    const m = /^Read\(\/{1,2}(.+?)(?:\/\*\*)?\)$/.exec(r);
+    if (m) out.add(`/${m[1]}`);
+  }
+  return [...out].sort();
+}
+
+/** The absolute paths a folder policy keeps an agent out of: its sandbox
+ *  deny lists plus the absolute paths its permission deny rules name
+ *  (`Read(//abs/path/**)` / `Edit(//abs/path)`). `opencodeConfig.ts`
+ *  re-exports this as `opencodeDeniedPaths`. */
+export function deniedPathsFromPolicy(policy: AgentFolderPolicy | undefined): string[] {
+  if (!policy) return [];
+  const out = new Set<string>();
+  for (const p of [...policy.sandbox.denyRead, ...policy.sandbox.denyWrite]) {
+    if (p) out.add(p);
+  }
+  for (const r of policy.deny) {
+    const m = /^\w+\(\/{1,2}(.+?)(?:\/\*\*)?\)$/.exec(r);
+    if (m) out.add(`/${m[1]}`);
+  }
+  return [...out].sort();
+}
+
+export interface OpencodeVetoScopeInput {
+  agent: FolderAgent;
+  /** The agent's hive folder (`<hive>/agents/<id>`, inbox/outbox/memory). */
+  agentDir: string;
+  /** The hive top (`<hive>`): Michael alone writes the board/tasks there. */
+  hiveRoot?: string;
+  /** Extra folders the spawn named writable (MemPalace palace, triage, the
+   *  agent's own scratch folder). Readable and writable. */
+  extraWritableDirs?: string[];
+  /** The company knowledge folder (read-only): read, never written. */
+  knowledgeRoot?: string;
+  /** The agent's folder policy, when known: its allowRead grants and its
+   *  deny lists feed the scope. */
+  policy?: AgentFolderPolicy;
+  /** Other members' working folders: readable by Michael, denied to members. */
+  peerWorkFolders?: string[];
+  /** Other members' hive folders: denied to everyone, Michael included. */
+  peerAgentFolders?: string[];
+}
+
+/** The folders the plugin veto lets one OpenCode agent touch. */
+export interface OpencodeVetoScope {
+  /** Folders file tools may read. */
+  read: string[];
+  /** Folders file tools may write. */
+  write: string[];
+  /** Folders a shell command's text must not name (the bash veto's
+   *  denylist: the policy's READ denials + other members' folders — see
+   *  `deniedReadPathsFromPolicy` for why write-only denials stay out). */
+  denied: string[];
+}
+
+/**
+ * The granted-folder list for one OpenCode agent, from the folder policy
+ * and the spawn's folders. The plugin carries this list (via
+ * `HIVE_ALLOWED_DIRS`, see `opencodeConfig.ts`) and vetoes anything
+ * outside it; `hive.ts` computes it on every spawn.
+ */
+export function opencodeVetoScope(input: OpencodeVetoScopeInput): OpencodeVetoScope {
+  const clean = (l: Array<string | undefined>): string[] =>
+    Array.from(new Set(l.filter((f): f is string => !!f && isAbsolute(f)).map((f) => resolve(f))));
+  const { agent } = input;
+  const read = clean([
+    agent.cwd,
+    input.agentDir,
+    ...(input.policy?.sandbox.allowRead ?? []),
+    ...(agent.readFolders ?? []),
+    ...(input.extraWritableDirs ?? []),
+    input.knowledgeRoot,
+    ...(agent.isGod ? (input.peerWorkFolders ?? []) : [])
+  ]);
+  const write = clean([
+    agent.cwd,
+    input.agentDir,
+    ...(agent.isGod && input.hiveRoot ? [input.hiveRoot] : []),
+    ...(input.extraWritableDirs ?? []),
+    ...(agent.writeFolders ?? [])
+  ]);
+  const denied = clean([
+    ...deniedReadPathsFromPolicy(input.policy),
+    ...(input.peerAgentFolders ?? []),
+    ...(agent.isGod ? [] : (input.peerWorkFolders ?? []))
+  ]);
+  return { read, write, denied };
+}
+
+/** OpenCode file tools that only read (the veto judges them on `read`). */
+export const OPENCODE_VETO_READ_TOOLS: ReadonlySet<string> = new Set(['read', 'glob', 'grep']);
+/** OpenCode file tools that write (the veto judges them on `write`). */
+export const OPENCODE_VETO_WRITE_TOOLS: ReadonlySet<string> = new Set(['edit', 'write']);
+/** OpenCode shell tools (the veto judges them by their command text and
+ *  workdir). The id is `bash`; `shell` / `execute` are aliases the bridge
+ *  also maps, kept here so the veto and the translation cannot disagree. */
+export const OPENCODE_SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'shell', 'execute']);
+
+/**
+ * The absolute path an OpenCode file-tool call touches, or null if it names
+ * none (a Grep or Glob with no path runs in the agent's own folder).
+ * OpenCode's inputs use camelCase (`filePath`) where Claude's use
+ * snake_case (`file_path`); both are accepted, as is `path`. A Glob is
+ * judged by the part of its pattern before the first wildcard, like
+ * `folderToolTarget`.
+ */
+export function opencodeToolTarget(tool: string, input: unknown, cwd: string | undefined): string | null {
+  if (!input || typeof input !== 'object') return null;
+  const o = input as Record<string, unknown>;
+  const claude = (t: string): string => ({ read: 'Read', edit: 'Edit', write: 'Write', glob: 'Glob', grep: 'Grep' })[t] ?? t;
+  const normalized: Record<string, unknown> = { ...o };
+  // Live 2.2.7 file tools take `path` (read/write/edit/glob/grep — verified
+  // from the server's own tool schemas, schema probe
+  // ses_da5adf46bffeUtXnJT0YNodJbR); `filePath` / `file_path` are kept as
+  // defensive fallbacks — a model emitting them gets the unknown key
+  // stripped by the server before the hook, so the call cannot execute.
+  if (typeof o.filePath === 'string' && typeof normalized.file_path !== 'string') normalized.file_path = o.filePath;
+  return folderToolTarget(claude(tool), normalized, cwd);
+}
+
+const OPENCODE_VETO_READ_REASON = 'That file is outside your own folders, so it is not opened. Ask Michael for what you need from it, or work in your own folder.';
+const OPENCODE_VETO_WRITE_REASON = 'That is outside your own folders, so nothing is saved there. Save it in your own folder and say where it is.';
+
+/** The refusal a member's shell command gets from the OpenCode plugin veto
+ *  when it names another member's folder (same words as the Windows wall:
+ *  OpenCode has no shell sandbox on any platform, Mac included). */
+export const OPENCODE_SHELL_WALL = 'OpenCode has no shell sandbox, so a command that names another team member\'s folder is not run. Ask that teammate for what you need, or tell Michael.';
+
+/**
+ * Whether one OpenCode file-tool call is allowed by the plugin veto.
+ * `target` is absolute (see `opencodeToolTarget`); a null target names no
+ * path — a Grep/Glob over the agent's own folder — and is allowed. The
+ * call is judged both as asked and as the file it really is when
+ * `resolveReal` is supplied (the plugin resolves symlinks at runtime; the
+ * lexical check alone does not see through a link — see the section
+ * header). Unknown tools are not the veto's business: the permission map
+ * in `opencode.json` is the first wall for them.
+ */
+export function opencodeVetoDecision(
+  scope: OpencodeVetoScope,
+  tool: string,
+  target: string | null,
+  caseInsensitive: boolean,
+  resolveReal?: (p: string) => string | null
+): { deny: boolean; reason?: string } {
+  const writes = OPENCODE_VETO_WRITE_TOOLS.has(tool);
+  if (!writes && !OPENCODE_VETO_READ_TOOLS.has(tool)) return { deny: false };
+  if (!target) return { deny: false };
+  const inside = insideFn(caseInsensitive);
+  const roots = writes ? scope.write : scope.read;
+  const candidates = [target];
+  const real = resolveReal?.(target);
+  if (real && real !== target) candidates.push(real);
+  // Every candidate must be inside: the asked path AND the file it really
+  // is. (A link inside the agent's own folder pointing out is refused on
+  // the real path; a link outside pointing in is refused on the asked one —
+  // the same "judge both, deny if either denies" as folderCheck.)
+  if (candidates.every((t) => roots.some((r) => inside(r, t)))) return { deny: false };
+  return { deny: true, reason: writes ? OPENCODE_VETO_WRITE_REASON : OPENCODE_VETO_READ_REASON };
+}
+
+/**
+ * Whether one OpenCode shell call is allowed by the plugin veto. The
+ * command is judged by its text (a shell has no structured path): a
+ * command naming a denied folder — another member's folder, the app's
+ * private folder, a credential file — is refused. A `workdir` outside the
+ * write roots is refused outright (it is structured, so it is judged
+ * exactly). Text can be walked around (a variable holding the path, a
+ * `cd` before the read), so this narrows the gap, it does not close it:
+ * on Mac the Claude sandbox was the layer that held the shell, and
+ * OpenCode has none — see docs/designs/opencode.md §4.
+ */
+export function opencodeShellVetoDecision(
+  scope: OpencodeVetoScope,
+  input: unknown,
+  cwd: string | undefined,
+  caseInsensitive: boolean
+): { deny: boolean; reason?: string } {
+  if (!input || typeof input !== 'object') return { deny: false };
+  const o = input as Record<string, unknown>;
+  if (typeof o.workdir === 'string' && o.workdir.trim()) {
+    const dir = isAbsolute(o.workdir.trim()) ? resolve(o.workdir.trim()) : cwd ? resolve(cwd, o.workdir.trim()) : null;
+    if (dir) {
+      const inside = insideFn(caseInsensitive);
+      const real = scope.write.some((r) => inside(r, dir));
+      if (!real) return { deny: true, reason: 'That shell would run outside your own folders. Run it in your own folder.' };
+    }
+  }
+  // The `execute` tool carries its program in `code`, not `command`
+  // (live 2.2.7 tool schemas, schema probe ses_da5adf46bffeUtXnJT0YNodJbR):
+  // scan whichever the call carries, so an execute naming a peer folder
+  // is refused exactly like a shell command naming one.
+  const text = typeof o.command === 'string' ? o.command : typeof o.code === 'string' ? o.code : null;
+  if (text === null) return { deny: false };
+  const own = [...scope.read, ...scope.write];
+  return shellCommandNamesFolder(text, scope.denied, own)
+    ? { deny: true, reason: OPENCODE_SHELL_WALL }
+    : { deny: false };
 }

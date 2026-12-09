@@ -1,14 +1,25 @@
 /**
- * OpenCode lifecycle bridge — Phase 3 (docs/designs/opencode.md §5).
+ * OpenCode lifecycle bridge — Phase 3 (docs/designs/opencode.md §5) +
+ * folder veto — Phase 4 (§4).
  *
  * The plugin (`OPENCODE_PLUGIN_SOURCE`, installed by `installOpencodePlugin`
- * at `<agentDir>/.opencode/plugin/hive.js`) runs inside `opencode serve`
+ * at `<agentDir>/plugin/hive.js`) runs inside `opencode serve`
  * and forwards lifecycle events to the app's HookServer on HIVE_SOCK, with
  * the same per-start HIVE_HOOK_SEAL the other engines' shims carry. The
  * translation from OpenCode shapes to the HookPayloads hooks.ts already
  * expects lives HERE, in the main process (`translateOpencodeEvent`), so it
  * is unit-testable without a server; the plugin itself only forwards raw
  * events and acts on the HookServer's answer.
+ *
+ * Phase 4 adds a LOCAL folder veto in the plugin's `tool.execute.before`
+ * hook: any read/edit/write/glob/grep/shell call outside the agent's own
+ * folders (the `HIVE_ALLOWED_DIRS` list the spawn passes, from
+ * `opencodeVetoScope` in `src/shared/folderAccess.ts`) is refused by
+ * throwing, BEFORE the HookServer round-trip — so a folder violation is
+ * refused even when the HookServer is down, closing the fail-open gap the
+ * Phase 3 bridge documents. The veto's decision functions mirror
+ * `opencodeVetoDecision` / `opencodeShellVetoDecision` in folderAccess.ts;
+ * `test/opencode-folder-veto.test.cjs` runs the same cases against both.
  *
  * Everything below was verified live against OpenCode 2.2.7 on 2026-12-09
  * (see docs/opencode-phase3-evidence.md):
@@ -29,8 +40,16 @@
  *   - A session created with `{"agent": "<role>"}` runs that role's agent
  *     file, so its permission map applies; without it the session runs the
  *     default `build` agent and the role's map never applies.
+ *   - Plugin discovery (found the hard way in Phase 4, see
+ *     docs/opencode-phase4-evidence.md): with `OPENCODE_CONFIG_DIR` set,
+ *     2.2.7 loads plugins from `<configDir>/plugin/` — the GLOBAL layout —
+ *     and does NOT load `<configDir>/.opencode/plugin/` (the project
+ *     layout, which only applies under the working directory). The agent
+ *     file, by contrast, DOES load from `.opencode/agent/` under the
+ *     config dir. Installing the plugin at `.opencode/plugin/` silently
+ *     loads nothing: no error, no frames, no veto.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HookPayload } from './hooks';
 import { OPENCODE_DEFAULT_CONTEXT_LIMIT } from './opencodeConfig';
@@ -96,6 +115,13 @@ export const OPENCODE_TOOL_NAMES: Readonly<Record<string, string>> = {
   read: 'Read',
   edit: 'Edit',
   write: 'Write',
+  // The shell tool's LIVE id in 2.2.7 is `shell` (verified from the
+  // server's tool registry, Phase 4); `bash` is the PERMISSION-map key
+  // (opencode.json `"permission": {"bash": ...}`), and the server remaps
+  // an unknown `bash` call onto `shell`. `bash` / `execute` are kept as
+  // aliases here so a veto/translation still fires if a server build or
+  // a model emits them.
+  bash: 'Bash',
   shell: 'Bash',
   execute: 'Bash',
   glob: 'Glob',
@@ -207,9 +233,13 @@ export function translateOpencodeEvent(frame: OpencodeBridgeFrame | null | undef
   }
 }
 
-/** Where the plugin lives: `<agentDir>/.opencode/plugin/hive.js`. */
+/** Where the plugin lives: `<agentDir>/plugin/hive.js` — the global layout
+ *  2.2.7 actually loads under OPENCODE_CONFIG_DIR (see the module doc).
+ *  `.opencode/plugin/hive.js` is NOT loaded there; the installer removes a
+ *  stale copy at the old path so a respawn never leaves a dead plugin
+ *  around to confuse a later reader. */
 export function opencodePluginPath(agentDir: string): string {
-  return join(agentDir, '.opencode', 'plugin', 'hive.js');
+  return join(agentDir, 'plugin', 'hive.js');
 }
 
 /**
@@ -226,8 +256,16 @@ export function opencodePluginPath(agentDir: string): string {
  * exception is the drain prompt itself: it is only sent when the
  * HookServer answered `decision:'block'`, so a missed answer loses
  * nothing — the watcher re-drains on its next beat.
+ *
+ * Phase 4 folder veto: the exception to fail-open above is a FOLDER
+ * violation. The plugin refuses it LOCALLY (see the `vetoToolCall` region
+ * in OPENCODE_PLUGIN_SOURCE), before the HookServer round-trip, so a read
+ * or write outside the agent's own folders is refused even when the
+ * HookServer is down. The HookServer's folderCheck still runs when
+ * reachable, as the second opinion on the fine-grained rules (credential
+ * files, member/research walls) the allowlist cannot express.
  */
-export const OPENCODE_PLUGIN_SOURCE = `// Hive lifecycle bridge (DontBeMichael, Phase 3).
+export const OPENCODE_PLUGIN_SOURCE = `// Hive lifecycle bridge (DontBeMichael, Phase 3) + folder veto (Phase 4).
 // Runs inside \`opencode serve\` (OpenCode 2.2.7, Plugin.define API).
 // Forwards server events + tool/permission hooks to the app's HookServer on
 // HIVE_SOCK, under the same per-start HIVE_HOOK_SEAL the other engines use.
@@ -235,7 +273,20 @@ export const OPENCODE_PLUGIN_SOURCE = `// Hive lifecycle bridge (DontBeMichael, 
 // {decision:'block', reason} and this plugin re-prompts the session with it;
 // when the plugin is down the polling watcher (opencodeWatcher.ts) drains
 // instead. Generated by src/main/opencodeBridge.ts — do not edit by hand.
+//
+// Phase 4: before any tool runs, the plugin vetoes file/shell calls outside
+// the agent's own folders (HIVE_ALLOWED_DIRS, JSON {read, write, denied},
+// from the spawn — see opencodeVetoScope in src/shared/folderAccess.ts).
+// A vetoed call throws here, before the HookServer round-trip, so it is
+// refused even when the HookServer is down. File tools are judged exactly
+// (the absolute path, as asked and as the file it really is — symlinks
+// resolved through the nearest existing ancestor); a shell command is
+// judged by its text (a variable can hide a path, so that narrows the gap
+// without closing it — on Mac the Claude sandbox was the layer that held
+// the shell, and OpenCode has none: docs/designs/opencode.md section 4).
 import * as net from "node:net";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { Plugin } from "@opencode/plugin";
 
 const AGENT_ID = process.env.AGENT_ID || "";
@@ -266,7 +317,11 @@ function postFrame(frame) {
 }
 
 function post(kind, fields) {
-  const frame = { source: "opencode", kind: kind, agent_id: AGENT_ID, hook_token: SEAL, cwd: DIR };
+  // The frame's cwd is the server's working directory — the directory the
+  // tools resolve relative paths against — not the agent folder: the
+  // HookServer judges relative targets against it (folderCheck, the inbox
+  // sweep). The agent folder is DIR, used by the veto fallback below.
+  const frame = { source: "opencode", kind: kind, agent_id: AGENT_ID, hook_token: SEAL, cwd: process.cwd() };
   for (const key of Object.keys(fields || {})) frame[key] = fields[key];
   return postFrame(frame);
 }
@@ -285,6 +340,146 @@ async function promptSession(sessionId, text) {
     return res.ok;
   } catch (e) { return false; }
 }
+
+// -- hive folder veto (Phase 4) --
+// Extracted by test/opencode-folder-veto.test.cjs, which runs the same
+// cases against these functions and against opencodeVetoDecision /
+// opencodeShellVetoDecision in src/shared/folderAccess.ts — the two must
+// agree. Keep this region self-contained (node:path, node:fs, process.env
+// only) and free of backticks and template placeholders: it lives inside
+// a TypeScript template literal in opencodeBridge.ts.
+var VETO_BS = String.fromCharCode(92);
+var VETO_BT = String.fromCharCode(96);
+function vetoInside(parent, child) {
+  var rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel === "" || (rel !== ".." && rel.indexOf(".." + path.sep) !== 0 && !path.isAbsolute(rel));
+}
+function vetoReal(p) {
+  var cur = path.resolve(p);
+  var tail = [];
+  for (;;) {
+    try { return path.join.apply(path, [fs.realpathSync(cur)].concat(tail)); } catch (e) { /* climb to the nearest existing ancestor */ }
+    var parent = path.dirname(cur);
+    if (parent === cur) return null;
+    tail.unshift(path.basename(cur));
+    cur = parent;
+  }
+}
+function vetoTarget(tool, input, cwd) {
+  if (!input || typeof input !== "object") return null;
+  var str = function (k) { return typeof input[k] === "string" && input[k].trim().length > 0 ? input[k].trim() : null; };
+  // Live 2.2.7 file tools take "path" (verified from the server's own tool
+  // schemas); "filePath" / "file_path" are defensive fallbacks — the server
+  // strips unknown keys before the hook, so such a call cannot execute.
+  var p = str("filePath") || str("file_path") || str("notebook_path") || str("path");
+  if (tool === "glob") {
+    var pattern = str("pattern");
+    var cut = pattern ? pattern.search(/[*?[{]/) : -1;
+    var prefix = pattern ? (cut === -1 ? pattern : pattern.slice(0, cut)) : "";
+    if (prefix) {
+      if (p && !path.isAbsolute(prefix) && prefix.slice(0, 2) !== "~/" && prefix.slice(0, 2) !== ("~" + VETO_BS)) p = path.join(p, prefix);
+      else p = prefix;
+    }
+  }
+  if (!p) return null;
+  var home = process.env.HOME || process.env.USERPROFILE || null;
+  if (home) {
+    if (p === "~") p = home;
+    else if (p.slice(0, 2) === "~/" || p.slice(0, 2) === ("~" + VETO_BS)) p = path.resolve(home, p.slice(2));
+  }
+  return path.isAbsolute(p) ? path.resolve(p) : (cwd ? path.resolve(cwd, p) : null);
+}
+function vetoNorm(s) {
+  var out = "";
+  var prevSlash = false;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charAt(i);
+    if (c === VETO_BS) c = "/";
+    if (c === '"' || c === "'" || c === VETO_BT) continue;
+    if (c === "/") { if (prevSlash) continue; prevSlash = true; }
+    else prevSlash = false;
+    out += c;
+  }
+  return out.toLowerCase();
+}
+function vetoShellNamesDenied(command, denied, own) {
+  if (typeof command !== "string" || !command.trim()) return false;
+  var text = vetoNorm(command);
+  var ownNorm = own.filter(function (f) { return !!f; }).map(function (f) { return vetoNorm(f).replace(/\\/$/, ""); });
+  for (var i = 0; i < denied.length; i++) {
+    if (!denied[i]) continue;
+    var p = vetoNorm(denied[i]).replace(/\\/$/, "");
+    if (!p) continue;
+    var covered = false;
+    for (var j = 0; j < ownNorm.length; j++) { if (ownNorm[j] === p || ownNorm[j].indexOf(p + "/") === 0) covered = true; }
+    if (covered) continue;
+    var base = p.slice(p.lastIndexOf("/") + 1);
+    var at = function (needle) {
+      for (var k = text.indexOf(needle); k !== -1; k = text.indexOf(needle, k + 1)) {
+        var next = text[k + needle.length];
+        if (next === undefined || next === "/" || /\\s/.test(next)) return true;
+      }
+      return false;
+    };
+    if (at(p) || (base && at("../" + base))) return true;
+  }
+  return false;
+}
+function vetoLoadScope(envValue, cwd, agentDir) {
+  var fallback = { read: [cwd, agentDir], write: [cwd, agentDir], denied: [] };
+  if (!envValue) return fallback;
+  try {
+    var parsed = JSON.parse(envValue);
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.read) || !Array.isArray(parsed.write) || !Array.isArray(parsed.denied)) return fallback;
+    var keep = function (l) { return l.filter(function (x) { return typeof x === "string" && !!x; }); };
+    return { read: keep(parsed.read), write: keep(parsed.write), denied: keep(parsed.denied) };
+  } catch (e) { return fallback; }
+}
+function vetoToolCall(tool, input, cwd, scope) {
+  if (tool === "bash" || tool === "shell" || tool === "execute") {
+    if (input && typeof input === "object" && typeof input.workdir === "string" && input.workdir.trim()) {
+      var dir = path.isAbsolute(input.workdir.trim()) ? path.resolve(input.workdir.trim()) : (cwd ? path.resolve(cwd, input.workdir.trim()) : null);
+      if (dir) {
+        var ok = false;
+        for (var i = 0; i < scope.write.length; i++) { if (vetoInside(scope.write[i], dir)) ok = true; }
+        if (!ok) return { deny: true, reason: "That shell would run outside your own folders. Run it in your own folder." };
+      }
+    }
+    // The "execute" tool carries its program in "code", not "command"
+    // (live 2.2.7 tool schemas): scan whichever the call carries.
+    var shellText = (input && typeof input.command === "string") ? input.command : (input && typeof input.code === "string" ? input.code : null);
+    if (shellText) {
+      if (vetoShellNamesDenied(shellText, scope.denied, scope.read.concat(scope.write))) return { deny: true, reason: "OpenCode has no shell sandbox, so a command that names another team member's folder is not run. Ask that teammate for what you need, or tell Michael." };
+    }
+    return { deny: false };
+  }
+  var writes = tool === "edit" || tool === "write";
+  if (!writes && tool !== "read" && tool !== "glob" && tool !== "grep") return { deny: false };
+  var target = vetoTarget(tool, input, cwd);
+  if (!target) return { deny: false };
+  var roots = writes ? scope.write : scope.read;
+  var candidates = [target];
+  var real = vetoReal(target);
+  if (real && real !== target) candidates.push(real);
+  // Every candidate must be inside: the asked path AND the file it really
+  // is. (A link inside the agent's own folder pointing out is refused on
+  // the real path; a link outside pointing in is refused on the asked one —
+  // the same "judge both, deny if either denies" as the HookServer's
+  // folderCheck.)
+  var allInside = true;
+  for (var a = 0; a < candidates.length; a++) {
+    var oneInside = false;
+    for (var b = 0; b < roots.length; b++) {
+      if (vetoInside(roots[b], candidates[a])) oneInside = true;
+    }
+    if (!oneInside) allInside = false;
+  }
+  if (allInside) return { deny: false };
+  return { deny: true, reason: writes ? "That is outside your own folders, so nothing is saved there. Save it in your own folder and say where it is." : "That file is outside your own folders, so it is not opened. Ask Michael for what you need from it, or work in your own folder." };
+}
+// -- end hive folder veto --
+
+var VETO_SCOPE = vetoLoadScope(process.env.HIVE_ALLOWED_DIRS || "", process.cwd(), DIR);
 
 export default Plugin.define({
   id: "hive",
@@ -321,6 +516,14 @@ export default Plugin.define({
       } catch (e) { /* subscribe ended (server stopping); the watcher covers drain */ }
     })();
     await ctx.tool.hook("execute.before", async (event) => {
+      // Phase 4 folder veto: refused locally, before the HookServer
+      // round-trip, so a folder violation is refused even when the
+      // HookServer is down. A vetoed call never reaches the HookServer.
+      var veto = vetoToolCall(event.tool || "", event.input || {}, process.cwd(), VETO_SCOPE);
+      if (veto.deny) {
+        try { console.error("[hive-veto] refused " + (event.tool || "") + " for " + AGENT_ID + ": " + veto.reason); } catch (e) { /* logging never blocks a refusal */ }
+        throw new Error(veto.reason);
+      }
       const res = await post("tool-before", {
         session_id: event.sessionID || "",
         tool: event.tool || "",
@@ -362,7 +565,12 @@ export default Plugin.define({
  */
 export function installOpencodePlugin(agentDir: string): string {
   const path = opencodePluginPath(agentDir);
-  mkdirSync(join(agentDir, '.opencode', 'plugin'), { recursive: true });
+  mkdirSync(join(agentDir, 'plugin'), { recursive: true });
   writeFileSync(path, OPENCODE_PLUGIN_SOURCE, 'utf8');
+  // Drop a stale plugin at the pre-Phase-4 location: 2.2.7 never loads
+  // `.opencode/plugin/` under OPENCODE_CONFIG_DIR, and a leftover copy
+  // there would be an old veto (or a dead file) masquerading as the live one.
+  const stale = join(agentDir, '.opencode', 'plugin', 'hive.js');
+  if (existsSync(stale)) rmSync(stale);
   return path;
 }

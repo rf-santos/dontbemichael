@@ -135,7 +135,11 @@ test('no bridge, key or seed for a removed engine is left behind', () => {
       /installPiHooks|PI_EXTENSION|PI_CODING_AGENT_DIR|HIVE_AUTO_APPROVE/,
       /installAgyHooks|AGY_HOOK_SHIM/,
       /installGrokHooks|GROK_HOOK_SHIM/,
-      /installOpenCodePlugin|OPENCODE_PLUGIN|OPENCODE_CONFIG/,
+      // No OpenCode line here: OpenCode was un-retired in Phase 1 (see the
+      // file header) and its bridge is live — the spawn path must set
+      // OPENCODE_CONFIG_DIR (pinned in test/opencode.test.cjs) and install
+      // the plugin, so a "no OpenCode plumbing" pin would forbid the live
+      // engine. The removed-engine pins above stay.
       /installCrushConfig|CRUSH_GLOBAL/,
       /PROXY_BRIDGE_SHIM|startProxyBridge|stopAllProxyBridges|CostSample/,
       /BACKEND_KEY_ENV|providerKey:(set|has|clear)/,

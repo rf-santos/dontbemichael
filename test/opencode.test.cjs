@@ -151,6 +151,20 @@ test('hive.ensureAgent has an OpenCode branch that generates files and serves', 
   // And it does NOT write Claude settings for these agents (the branch returns first).
   const branch = hive.slice(hive.indexOf("if (meta.provider === 'opencode') {"));
   assert.doesNotMatch(branch.slice(0, branch.indexOf('if (!isHiveAwareProvider')), /hookSettings\(/);
+  // Phase 4 folder veto: the granted-folder list rides to the plugin as
+  // HIVE_ALLOWED_DIRS and is recorded in opencode.json's _hive block, and
+  // the HookServer's folderCheck is told the same write roots + member
+  // wall so the two layers agree on the extras (MemPalace, triage).
+  assert.match(branch, /opencodeVetoScope\(\{/);
+  assert.match(branch, /vetoScope/);
+  assert.match(branch, /env\[OPENCODE_VETO_ENV_VAR\] = opencodeVetoEnvValue\(vetoScope\)/);
+  assert.match(branch, /this\.writableAtStart\.set\(meta\.id, vetoScope\.write\)/);
+  assert.match(branch, /this\.walledAtStart\.set\(meta\.id, opts\.folderPolicy\.walledMembers\)/);
+  // Phase 4: serve reads config only from its cwd + config dir, and the
+  // PTY cwd is the member's working folder — without OPENCODE_CONFIG_DIR
+  // the agent file, the role map and the plugin never load (probed live:
+  // `Agent not found: "Sales"`).
+  assert.match(branch, /env\.OPENCODE_CONFIG_DIR = dir/);
 });
 
 /** A stub OpenCode 2.2.7 server: the real `/api/*` shapes (see

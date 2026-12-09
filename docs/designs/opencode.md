@@ -48,6 +48,58 @@ written before these were fixed.
    real Qwen4 (256k context) this should not occur; with a stub or a
    small-context model, `"compaction": {"auto": false}` in `opencode.json`
    is the documented workaround.
+
+   **Known regression, Phase 4 (2026-12-09, see
+   `docs/opencode-phase4-evidence.md`): on Mac the Claude Code sandbox
+   second layer is lost.** Claude's `sandbox.filesystem` held an agent's
+   shell commands to its folders even when a hook or a permission rule
+   missed — OpenCode has no equivalent, so the plugin veto
+   (`src/main/opencodeBridge.ts`, `tool.execute.before`) is the ONLY
+   enforcement for an OpenCode agent's file tools and shell, and it is
+   not airtight in two places, both documented, not hidden:
+   - File tools are judged exactly (the absolute path, as asked and as
+     the file it really is — symlinks resolved), so a read/edit/write
+     outside the agent's own folders is refused even when the HookServer
+     is down. That half is airtight.
+   - A shell command is judged by its TEXT (`opencodeShellVetoDecision`):
+     a command naming a denied folder is refused, but a path held in a
+     variable, built by string concatenation, or reached after a `cd`
+     is invisible to the scan, and a shell write into a folder that is
+     read-allowed but write-denied (the app's locked folders) is not
+     caught either. The HookServer's `folderCheck` does not judge Bash
+     on non-Windows (the Windows-only `windowsShellWall` is the same
+     text scan). A malicious or confused model with shell access can
+     still walk out of its folders on Mac; the veto narrows that gap
+     the way the Windows wall always did, it does not close it.
+   The other layers still apply: the `opencode.json` permission map
+   (web denied except Research), the HookServer's `folderCheck` when
+   reachable (credential files, member/research walls, the real path),
+   and the breaker. Ricardo should keep Michael on Claude until a
+   real-model run on his machine or a Mac has exercised the veto
+   against a model that actually tries to leave its folders.
+   **Spawn note (probed live, Phase 4):** `opencode serve` reads its
+   config only from its working directory and its config directory, and
+   the PTY runs it with cwd = the member's working folder — so the
+   spawn sets `OPENCODE_CONFIG_DIR` to the agent folder, without which
+   the agent file, the role's permission map and the hive plugin never
+   load (`Agent not found: "Sales"` on every turn). `serve` takes no
+   directory argument; the directory-before-subcommand form does not
+   apply to `serve` either.
+   **Plugin discovery (probed live, Phase 4 — the expensive one):** with
+   `OPENCODE_CONFIG_DIR` set, 2.2.7 loads plugins from
+   `<configDir>/plugin/` (the GLOBAL layout) and does NOT load
+   `<configDir>/.opencode/plugin/` (the project layout, which only
+   applies under the working directory). The agent file, by contrast,
+   DOES load from `.opencode/agent/` under the config dir. Installing
+   at `.opencode/plugin/` fails silently — no error, no frames, no veto
+   — so the installer writes `<agentDir>/plugin/hive.js` and removes a
+   stale `.opencode/plugin/hive.js` (see
+   `docs/opencode-phase4-evidence.md` §1 for the bisect). **Live tool
+   facts (same probe):** the shell tool's id is `shell` (`bash` is only
+   the permission-map key); file tools take `path`, not `filePath`
+   (edit/read/write/glob/grep); and the `execute` tool (`{code}`) is a
+   shell tool whose payload the veto must scan like `command` — both
+   veto implementations do since Phase 4.
 5. **Workers-only in v1 (deliberate gate, not an oversight).** OpenCode in
    this slice does NOT drain inbox mail and does NOT resume via a CLI flag,
    so it cannot run Michael yet. That is why `canReceiveInbox` is `false`
@@ -77,6 +129,12 @@ written before these were fixed.
   `canReceiveInbox` flipped to `true`.
 - No folder-veto plugin (Phase 4) — permissions in `opencode.json` plus the
   veto path list are the only enforcement; see the known regression in §4.
+  **Done 2026-12-09, see `docs/opencode-phase4-evidence.md`**: the plugin
+  veto (`opencodeBridge.ts`, `HIVE_ALLOWED_DIRS` from `opencodeVetoScope`),
+  the permission-map translation in `folderAccess.ts`, and the live
+  intrusion test (stub provider only). The Mac sandbox regression stands:
+  the veto is the only enforcement, and its shell half is a text scan —
+  see §4.
 - No Claude connectors (HubSpot, Gmail, QuickBooks, …) — those are read from
   the Claude account and do not exist on OpenCode; MCP per agent is Phase 9.
 - No costs/Pulse wiring for OpenCode (Phase 8); local vLLM cost is 0 but
