@@ -9,7 +9,7 @@ import type { HarnessConfig } from '@/store/config';
 import { allowedCount, DATA_CLASSES, dataClassSettings, type DataClassId, type DataClassSetting } from '../../../shared/dataClasses';
 import { researchOnFloor, startResearch, stopResearch } from '@/shell/research';
 import { useStore } from '@/store/store';
-import { isClaudeProvider } from '@shared/agentProvider';
+import { isClaudeProvider, isOpenCodeProvider } from '@shared/agentProvider';
 import { RESEARCH_ID } from '../../../shared/research';
 import { useResearchName } from '@/shell/research';
 import { groupName, hint, panelStyle } from './fieldText';
@@ -85,10 +85,12 @@ export function ResearchPrivacySettings({ config, classes, onClassesChange, publ
     requestAnimationFrame(() => stateRow.current?.querySelector<HTMLButtonElement>('button')?.focus());
   };
 
-  // The app fences in Claude agents only: a member on another engine keeps
-  // its own web tools and shell (ship review D4).
+  // The app fences in Claude agents only — and OpenCode agents, whose
+  // opencode.json permission map denies their web tools except Research
+  // (Phase 9): a member on another engine keeps its own web tools and
+  // shell (ship review D4).
   const agents = useStore((s) => s.agents);
-  const uncovered = agents.filter((a) => a.id !== RESEARCH_ID && !isClaudeProvider(a.provider ?? 'claude')).map((a) => a.name);
+  const uncovered = agents.filter((a) => a.id !== RESEARCH_ID && !isClaudeProvider(a.provider ?? 'claude') && !isOpenCodeProvider(a.provider ?? 'claude')).map((a) => a.name);
   const settings = dataClassSettings(classes);
   const counts = allowedCount(settings);
   const setClass = (id: DataClassId, v: DataClassSetting): void => onClassesChange({ ...(classes ?? {}), [id]: v });

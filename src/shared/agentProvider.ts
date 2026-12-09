@@ -323,6 +323,14 @@ export function isClaudeProvider(provider: AgentProvider | undefined): boolean {
   return provider === 'claude';
 }
 
+/** Phase 9: whether the member runs on OpenCode. The app fences an OpenCode
+ *  agent's web tools in its own `opencode.json` permission map (webfetch /
+ *  websearch denied except Research, Phase 4), so — unlike codex/gemini —
+ *  an OpenCode member counts as covered by the app's Research fencing. */
+export function isOpenCodeProvider(provider: AgentProvider | undefined): boolean {
+  return provider === 'opencode';
+}
+
 /** Whether this provider takes the hive's Claude-only identity injection. */
 export function isHiveAwareProvider(provider: AgentProvider | undefined): boolean {
   return providerPreset(provider ?? 'claude').hiveAware;

@@ -16,7 +16,7 @@
  * Pure file generation plus the deterministic per-agent server port; no
  * process is started here (see `opencodeServer.ts`).
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   deniedPathsFromPolicy,
@@ -24,6 +24,7 @@ import {
   type AgentFolderPolicy,
   type OpencodeVetoScope
 } from '../shared/folderAccess';
+import type { OpencodeMcpBlock } from './opencodeMcp';
 
 /** Pinned: the Qwen4 adapter previews were evaluated on 2.2.7, and the 2.x
  *  server API is experimental. Do not float this. */
@@ -188,6 +189,11 @@ export interface OpencodeAgentOptions {
    *  it in its `skills` array so the server discovers the bundled skills
    *  there — it does NOT discover them from the config dir on its own. */
   skillsDir?: string;
+  /** Phase 9: the agent's MCP servers (opencodeMcp.opencodeMcpBlock) — the
+   *  app's own servers and granted owner-added MCP integrations only; a
+   *  Claude-account connector is never in it. Omitted when empty, so an
+   *  agent with no server gets no `mcp` key at all. */
+  mcp?: OpencodeMcpBlock;
 }
 
 /**
@@ -239,6 +245,10 @@ export function buildOpencodeConfig(opts: OpencodeAgentOptions): Record<string, 
       }
     },
     tools: { websearch: false, task: false, question: false },
+    // Phase 9: the agent's MCP servers (opencodeMcp.ts), when it has any.
+    // Omitted when empty: an agent with no server gets no `mcp` key, and
+    // OpenCode connects only the servers named here.
+    ...(opts.mcp && Object.keys(opts.mcp).length > 0 ? { mcp: opts.mcp } : {}),
     // Phase 7: without this the server never sees the agent folder's
     // skills (it discovers skills from its cwd upward, not from the
     // config dir). Omitted when the caller has no skills dir, so a
@@ -316,4 +326,41 @@ export function generateOpencodeAgentFiles(dir: string, opts: OpencodeAgentOptio
   ];
   for (const [path, text] of files) writeFileSync(path, text, 'utf8');
   return files.map(([path]) => path);
+}
+
+/** The generated `opencode.json` for one agent folder. */
+export function opencodeJsonPath(dir: string): string {
+  return join(dir, 'opencode.json');
+}
+
+/**
+ * Phase 9: merges an MCP block into an already-generated `opencode.json`
+ * (written by `generateOpencodeAgentFiles` during `ensureAgent`). The spawn
+ * flow calls this AFTER granting the agent's per-spawn broker token — the
+ * token cannot ride in through `generateOpencodeAgentFiles`, which runs
+ * before the grant, exactly as Claude's `--mcp-config` file is written
+ * after `ensureAgent` in the same flow. Every other key is preserved
+ * byte-for-byte in meaning (the file is rewritten in the same 2-space
+ * shape); an empty block removes the `mcp` key. Returns false when the
+ * file is missing or unparsable — the spawn must not start on a config it
+ * could not write — and never throws.
+ */
+export function mergeOpencodeMcp(dir: string, block: OpencodeMcpBlock): boolean {
+  const file = opencodeJsonPath(dir);
+  if (!existsSync(file)) return false;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  if (Object.keys(block).length > 0) parsed.mcp = block;
+  else delete parsed.mcp;
+  try {
+    writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+  } catch {
+    return false;
+  }
+  return true;
 }

@@ -155,7 +155,8 @@ import { ControlRegistry } from './control';
 import { WorkerWakeWatchdog, type WorkerWakeFacts } from './workerWake';
 import { OpencodeClient } from './opencodeServer';
 import { OpencodeWatcher } from './opencodeWatcher';
-import { opencodeServerPort } from './opencodeConfig';
+import { mergeOpencodeMcp, opencodeServerPort } from './opencodeConfig';
+import { opencodeMcpBlock } from './opencodeMcp';
 import { inboxNudgeText } from '../shared/hiveNudge';
 import { resolveGodName } from '../shared/godIdentity';
 import { SHOW_DELIVERY_SWITCH, SHOW_LOCAL_GIT, SHOW_MAILBOXES, SHOW_WHATSAPP } from '../shared/buildFeatures';
@@ -4233,6 +4234,48 @@ async function spawnAgentCore(opts: AgentSpawnOptions, owner: Electron.WebConten
         try { unlinkSync(legacyMdMailMcpPath(root, agentId)); } catch { /* none left */ }
         opts.args = [...(opts.args ?? []), '--mcp-config', file];
       } catch (e) { console.error('[mail] md-mail config:', e); }
+    }
+  }
+  // OpenCode MCP (Phase 9, docs/opencode-phase9-evidence.md): an OpenCode
+  // agent gets the same servers through the `mcp` block of its opencode.json
+  // — the app's own stdio servers plus granted owner-added MCP integrations
+  // as remote entries — never a Claude-account connector (the app holds no
+  // credential for those). The token is granted here, after ensureAgent wrote
+  // opencode.json, exactly as Claude's --mcp-config file is written above;
+  // mergeOpencodeMcp rewrites only the `mcp` key. Revoked in teardownPty
+  // with the rest of this PTY's grants. A failed merge starts the agent
+  // without its servers rather than not starting it: the servers are
+  // capability-gated by the broker on every call, so nothing is gained by
+  // refusing the spawn, and the error is logged.
+  if (provider === 'opencode' && opts.hive?.id && opts.hive.role !== 'worker' && integrationBroker.running()) {
+    const agentId = opts.hive.id;
+    const cfg = readConfig();
+    const root = hive.root();
+    const wantsMail = SHOW_MAILBOXES && hasMailTools(cfg.agentCapabilities?.[agentId]);
+    const records = integrations.listRecordsRedacted();
+    const mcpIds = mcpIntegrationsFor(cfg, agentId, records);
+    const wantsIntegrations = hasIntegrationTools(cfg, agentId)
+      && Object.keys(cfg.agentCapabilities?.[agentId]?.integrations ?? {}).some((id) => records.find((r) => r.id === id)?.kind !== 'mcp');
+    const wantsGit = wantsLocalGit(agentId);
+    const wantsWhatsApp = SHOW_WHATSAPP && hasWhatsAppTools(cfg.agentCapabilities?.[agentId]);
+    if (root && (wantsMail || wantsIntegrations || mcpIds.length > 0 || wantsGit || wantsWhatsApp)) {
+      try {
+        const token = integrationBroker.grant(opts.id, [], agentId);
+        const block = opencodeMcpBlock({
+          brokerUrl: integrationBroker.url(),
+          brokerToken: token,
+          nodeCommand: hive.nodeCommand(),
+          scripts: { mail: mdMailScriptPath(), integrations: mdIntegrationsScriptPath(), git: mdGitScriptPath(), whatsapp: mdWhatsAppScriptPath() },
+          wantsMail,
+          wantsIntegrations,
+          wantsGit,
+          wantsWhatsApp,
+          mcpIntegrationIds: mcpIds
+        });
+        if (Object.keys(block).length > 0 && !mergeOpencodeMcp(join(root, 'agents', agentId), block)) {
+          console.error(`[mcp] opencode.json for ${agentId} could not carry its MCP servers; starting without them`);
+        }
+      } catch (e) { console.error('[mcp] opencode MCP config:', e); }
     }
   }
   const res = ptyManager.spawn(opts, owner);

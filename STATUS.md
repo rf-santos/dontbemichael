@@ -322,12 +322,47 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       prompts; the cached-input split is assumed from the OpenAI usage
       shape (stub reports cache 0); macOS/Windows data-dir paths; the
       clicked Pulse view; an hour of real work in the app.
-- [ ] Phase 9 — connectors/MCP for OpenCode
+- [x] Phase 9 — connectors/MCP for OpenCode, done 2026-12-09 (stub provider
+      only; no real model, no real MCP server, no real connector). New
+      `src/main/opencodeMcp.ts`: `opencodeMcpBlock` builds the `mcp` block of
+      `opencode.json` as an allowlist from the agent's capabilities and
+      integration grants only — the app's own stdio servers (`md-mail`,
+      `md-integrations`, `md-git`, `md-whatsapp`, same command/env/broker
+      token as Claude's `--mcp-config`) plus granted owner-added MCP
+      integrations as `remote` entries at the broker's `/mcp/<id>` with the
+      per-spawn token as the `Authorization` header. Claude-account
+      connectors (HubSpot, Google Drive, Gmail, QuickBooks) are NEVER
+      emitted: the app holds no credential for them. `opencodeConfig.ts`
+      carries the block (`mcp` option, omitted when empty) and
+      `mergeOpencodeMcp` (rewrites only the `mcp` key after the spawn flow
+      grants the token, mirroring the Claude file write). Research stays the
+      only agent with webfetch/websearch allowed (Phase 4 map, re-pinned);
+      the trust layer has no engine branch (its judge always runs on
+      Claude); `ResearchPrivacySettings.tsx` no longer lists OpenCode
+      members as uncovered. Evidence:
+      `docs/opencode-phase9-evidence.md`. Unit tests: new
+      `test/opencode-mcp.test.cjs` (12 tests); `npm run typecheck` green
+      (node + web); targeted runs 127/127 pass. Live probe, real `opencode
+      serve` 2.2.7 + stub provider (harness `/tmp/oc9/run-probe.cjs`,
+      `/tmp/oc9/run-probe2.cjs`): **the shape is proven** — the server
+      connects `local` and `remote` entries eagerly at startup
+      (`initialize` + `tools/list`, headers redacted in `GET /api/config`),
+      offers the tools to the model as `tools["<server>"].<tool>()` Code
+      Mode tools, and a dead/404 remote breaks neither startup nor
+      prompts (failing silently); a Claude-format `.mcp.json` in the
+      server's cwd is NOT loaded in serve mode (`GET /api/mcp` `data: []`),
+      so it is no way around the allowlist. Still unverified: a real model
+      calling an MCP tool end to end (the stub cannot call tools), a real
+      owner-added MCP integration through the broker, no restart-needed
+      card for OpenCode MCP grant changes (they apply on next respawn),
+      and the token lives in the agent's own `opencode.json` rather than a
+      0600 private file (per-agent, per-spawn, broker-enforced — recorded
+      in the evidence, not hidden).
 - [ ] Phase 10 — UI changes beyond setup/engine lists
 - [ ] Phase 11 — full test parity (unit + smoke + load)
 - [ ] Phase 12 — rollout/docs
 
-## What is NOT done (Phases 9–12)
+## What is NOT done (Phases 10–12)
 
-Connectors/MCP (Phase 9), UI changes beyond setup/engine lists, full test
-parity. See `docs/designs/opencode.md`.
+UI changes beyond setup/engine lists, full test parity, rollout/docs. See
+`docs/designs/opencode.md`.

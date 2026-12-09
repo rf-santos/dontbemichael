@@ -137,6 +137,19 @@ written before these were fixed.
   see §4.
 - No Claude connectors (HubSpot, Gmail, QuickBooks, …) — those are read from
   the Claude account and do not exist on OpenCode; MCP per agent is Phase 9.
+  **Done 2026-12-09, see `docs/opencode-phase9-evidence.md`**: the
+  `opencode.json` `mcp` block (probed live on 2.2.7 — the server connects
+  `local` and `remote` entries eagerly at startup and offers their tools as
+  `tools["<server>"].<tool>()`) carries the app's own servers
+  (`md-mail`, `md-integrations`, `md-git`, `md-whatsapp`) and granted
+  owner-added MCP integrations as `remote` entries at the broker, built
+  only from the agent's capabilities and grants — an allowlist, enforced by
+  absence. Claude-account connectors are never emitted: the app holds no
+  credential for them. Research stays the only agent with webfetch/websearch
+  allowed, the trust layer has no engine branch, and a `.mcp.json` in the
+  server's cwd is not loaded in serve mode, so it is no way around the
+  allowlist. Still unverified: a real model calling an MCP tool end to end,
+  and no restart-needed card for OpenCode MCP grant changes yet.
 - No memory/skills/reset for OpenCode (Phase 7) — skills were copied only
   to `.claude/skills/` and the reset only cleared Claude history.
   **Done 2026-12-09, see `docs/opencode-phase7-evidence.md`**: skills
@@ -186,9 +199,14 @@ written before these were fixed.
 
 - `src/shared/agentProvider.ts` — `opencode` preset, un-retired.
 - `src/main/opencodeConfig.ts` — `opencode.json` / agent files / ports.
+- `src/main/opencodeMcp.ts` — Phase 9: the per-agent `mcp` block
+  (allowlist) for `opencode.json`, merged after the spawn's broker grant.
 - `src/main/opencodeServer.ts` — serve lifecycle + HTTP client.
 - `src/main/hive.ts` — `ensureAgent()` OpenCode branch.
 - `test/opencode.test.cjs` — preset, config generation, folder translation,
   server client (against a local stub HTTP server).
+- `test/opencode-mcp.test.cjs` — Phase 9: MCP block generation / allowlist /
+  Research gating.
 - `docs/opencode-evidence.md` — spike logs and verdict.
+- `docs/opencode-phase9-evidence.md` — Phase 9 live MCP probe + allowlist.
 - `STATUS.md` — running status of this branch.

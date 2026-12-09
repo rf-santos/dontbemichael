@@ -2303,7 +2303,7 @@
     },
     "otherEngines": "{{names}} run on another engine, so these rules don't reach them yet.",
     "otherEnginesLabel": "Members on other engines",
-    "otherEnginesTip": "The app can fence in Claude agents only. A member on another engine keeps its own web tools and shell."
+    "otherEnginesTip": "The app can fence in Claude and OpenCode agents only. A member on another engine keeps its own web tools and shell."
   },
   "pulse": {
     "minutes": "{{m}}m",
