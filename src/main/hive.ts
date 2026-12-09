@@ -1566,6 +1566,17 @@ export class HiveManager {
         folderPolicy: opts.folderPolicy,
         vetoScope
       });
+      // Phase 7 skills: the same bundled skills the .claude copy above
+      // gives every member, copied to .opencode/skills/ too. OpenCode
+      // discovers skills from the server's cwd (the member's working
+      // folder) upward, NOT from OPENCODE_CONFIG_DIR — probed live on
+      // 2.2.7, see docs/opencode-phase7-evidence.md §1 — so the agent
+      // folder copy alone is invisible; the generated opencode.json
+      // names it in its `skills` array (opencodeConfig.ts), which IS
+      // honoured. The .claude copy stays: skill bodies reference
+      // $AGENT_DIR/.claude/skills/... script paths, and AGENT_DIR is set
+      // for OpenCode agents too.
+      if (opts.skillsDir) this.copyBundledSkills(opts.skillsDir, join(dir, '.opencode', 'skills'), meta.id === RESEARCH_ID);
       this.writableAtStart.set(meta.id, vetoScope.write);
       if (opts.folderPolicy?.walledMembers) this.walledAtStart.set(meta.id, opts.folderPolicy.walledMembers);
       else this.walledAtStart.delete(meta.id);

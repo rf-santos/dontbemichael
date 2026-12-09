@@ -10,7 +10,25 @@
  *   - its handled messages (inbox/.done, outbox/.sent; R6, R8)
  *   - its Claude Code conversations, by the session ids the app recorded (E3)
  *   - Claude Code's own auto memory for its working folders (R2)
+ *   - its OpenCode agent folder state (Phase 7): `<agentDir>/.opencode/`
+ *     — generated agent files, the hive plugin, and the bundled-skills
+ *     copy. All of it is regenerated on the next spawn, so removing it
+ *     whole is the OpenCode half of "starts as on its first day".
  * and once for the office: the tidy up's copies (hive/backups).
+ *
+ * OpenCode sessions themselves are NOT files the reset can target
+ * per-member (Phase 7, probed live on 2.2.7): they live in the server's
+ * SQLite database (`~/.local/share/opencode/opencode.db` on Linux,
+ * `~/Library/Application Support/opencode/opencode.db` on macOS), one
+ * database for every project on the machine — deleting it would wipe
+ * other projects' sessions too. Freshness after a reset comes from the
+ * two things the app does own: `forgetSessions()` clears every
+ * recorded `sessionId` from registry.json (engine-agnostic, already
+ * ran for OpenCode members), so the next spawn bootstraps a brand-new
+ * session instead of resuming, and the `.opencode/` removal above drops
+ * the agent-side state. The old session rows stay orphaned in the
+ * database, unreachable by the app. `~/.config/opencode/` — the user's
+ * global OpenCode config and skills — is NEVER a reset target.
  *
  * Where ids and folders come from (R5): never from the hive's log or registry,
  * which members' shells can write, so no member can steer a delete. Session
@@ -181,6 +199,11 @@ export function memoryResetTargets(p: MemoryResetInput): string[] {
     out.add(join(dir, 'memory'));
     out.add(join(dir, 'inbox', '.done'));
     out.add(join(dir, 'outbox', '.sent'));
+    // Phase 7: the OpenCode agent folder state — generated opencode.json,
+    // agent file, hive plugin, bundled-skills copy. Regenerated on the
+    // next spawn, so the whole dir goes. (Claude members have no such
+    // dir; the erase step skips missing targets.)
+    out.add(join(dir, '.opencode'));
     const sessions = [...(p.sessions.get(id) ?? [])];
     for (const folder of p.folders.get(id) ?? []) {
       for (const proj of p.projectDirsOf(folder)) {

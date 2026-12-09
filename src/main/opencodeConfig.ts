@@ -183,6 +183,11 @@ export interface OpencodeAgentOptions {
    *  the generated `opencode.json`'s `_hive` block so the scope is visible
    *  next to the config, and carried to the server as `HIVE_ALLOWED_DIRS`. */
   vetoScope?: OpencodeVetoScope;
+  /** Phase 7: absolute path of the agent's `.opencode/skills/` dir (set by
+   *  `generateOpencodeAgentFiles` from `dir`). When set, the config names
+   *  it in its `skills` array so the server discovers the bundled skills
+   *  there — it does NOT discover them from the config dir on its own. */
+  skillsDir?: string;
 }
 
 /**
@@ -200,6 +205,10 @@ export function buildOpencodeConfig(opts: OpencodeAgentOptions): Record<string, 
   // them natively, key from the environment.
   const model = resolveOpencodeModel(opts.model);
   const baseURL = opts.providerBaseUrl ?? OPENCODE_VLLM_BASE_URL;
+  // Phase 7: the bundled-skills source dir, when the caller knows it.
+  // Forward slashes even on Windows: OpenCode reads the path as a URL-ish
+  // file path, and a backslash-joined entry is not a source root there.
+  const skills = opts.skillsDir ? [opts.skillsDir.split('\\').join('/')] : undefined;
   return {
     $schema: 'https://opencode.ai/config.json',
     provider: {
@@ -229,7 +238,12 @@ export function buildOpencodeConfig(opts: OpencodeAgentOptions): Record<string, 
         permission: opencodePermissions(!!opts.isResearch)
       }
     },
-    tools: { websearch: false, task: false, question: false }
+    tools: { websearch: false, task: false, question: false },
+    // Phase 7: without this the server never sees the agent folder's
+    // skills (it discovers skills from its cwd upward, not from the
+    // config dir). Omitted when the caller has no skills dir, so a
+    // hand-built config without skills stays exactly as before.
+    ...(skills ? { skills } : {})
   };
 }
 
@@ -289,7 +303,7 @@ function agentsMdText(opts: OpencodeAgentOptions): string {
  * respawn always rides with the current protocol and config.
  */
 export function generateOpencodeAgentFiles(dir: string, opts: OpencodeAgentOptions): string[] {
-  const config = buildOpencodeConfig(opts);
+  const config = buildOpencodeConfig({ ...opts, skillsDir: join(dir, '.opencode', 'skills') });
   const denied = opencodeDeniedPaths(opts.folderPolicy);
   const withHive = { ...config, _hive: { agentId: opts.agentId, deniedPaths: denied, ...(opts.vetoScope ? { allowedDirs: opts.vetoScope } : {}) } };
   const agentDir = join(dir, '.opencode', 'agent');

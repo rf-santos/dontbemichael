@@ -137,6 +137,16 @@ written before these were fixed.
   see §4.
 - No Claude connectors (HubSpot, Gmail, QuickBooks, …) — those are read from
   the Claude account and do not exist on OpenCode; MCP per agent is Phase 9.
+- No memory/skills/reset for OpenCode (Phase 7) — skills were copied only
+  to `.claude/skills/` and the reset only cleared Claude history.
+  **Done 2026-12-09, see `docs/opencode-phase7-evidence.md`**: skills
+  are also copied to `.opencode/skills/` and named in `opencode.json`'s
+  `skills` array (probed live: OpenCode discovers skills from the
+  server's cwd, NOT from the config dir, so the array is what makes the
+  agent-folder copy visible); the reset removes `<agentDir>/.opencode/`
+  whole and the recorded session id, so the next spawn bootstraps fresh.
+  Sessions live in the server's `opencode.db`, not in deletable files,
+  and `~/.config/opencode/` is never a reset target.
 - No costs/Pulse wiring for OpenCode (Phase 8); local vLLM cost is 0 but
   tokens must still be counted.
 - No Qwen4/vLLM serving in this environment: the spike (see

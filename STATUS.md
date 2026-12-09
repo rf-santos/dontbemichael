@@ -264,15 +264,37 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       stub-backed anthropic provider → prompt 200, reply "pong from
       stub". **PASS**. Still unverified: a real Anthropic/OpenAI/Google
       prompt (no keys on this VM) and a real Qwen4 prompt.
-- [ ] Phase 7 — memory/skills/reset for OpenCode
+- [x] Phase 7 — memory/skills/reset, done 2026-12-09 (stub provider
+      only; no real model). Skills: probed live on 2.2.7 that OpenCode
+      discovers skills from the server's cwd upward, NOT from
+      `OPENCODE_CONFIG_DIR` — the agent-folder copy alone is invisible;
+      the generated `opencode.json` now names
+      `<agentDir>/.opencode/skills` in its `skills` array (probed: the
+      skill loads), and `ensureAgent()` copies the bundled skills there
+      (`.claude` copy stays — skill bodies run
+      `$AGENT_DIR/.claude/skills/...` scripts). Reset:
+      `memoryResetTargets()` removes `<agentDir>/.opencode/` whole, and
+      `forgetSessions()` already clears recorded session ids, so the
+      next spawn bootstraps fresh; sessions live in the server's
+      `opencode.db` (one DB per machine, not per-member deletable) and
+      `~/.config/opencode/` is never a reset target. Evidence:
+      `docs/opencode-phase7-evidence.md`. Unit tests: new
+      `test/opencode-memory.test.cjs` (4 tests); `npm run typecheck`
+      green (node + web). Live check, real `opencode serve` 2.2.7 +
+      stub provider (harness `/tmp/oc7/run-phase7.cjs`): all 17 bundled
+      skills listed from the agent dir on spawn, 0 after the reset,
+      all 17 again on respawn, fresh session id ≠ old id. **PASS**.
+      Still unverified: a real model invoking a skill, a skill script
+      run under a real OpenCode agent, macOS data-dir paths, and the
+      clicked Reset flow in the built app.
+- [ ] Phase 8 — costs/Pulse for OpenCode
 - [ ] Phase 8 — costs/Pulse for OpenCode
 - [ ] Phase 9 — connectors/MCP for OpenCode
 - [ ] Phase 10 — UI changes beyond setup/engine lists
 - [ ] Phase 11 — full test parity (unit + smoke + load)
 - [ ] Phase 12 — rollout/docs
 
-## What is NOT done (Phases 7–12)
+## What is NOT done (Phases 8–12)
 
-Memory/skills/reset for OpenCode (Phase 7), costs/Pulse (Phase 8),
-connectors/MCP (Phase 9), UI changes beyond setup/engine lists, full test
-parity. See `docs/designs/opencode.md`.
+Costs/Pulse (Phase 8), connectors/MCP (Phase 9), UI changes beyond
+setup/engine lists, full test parity. See `docs/designs/opencode.md`.
