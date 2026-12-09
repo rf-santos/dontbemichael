@@ -94,25 +94,26 @@ test('onboarding lists every engine — orchestrator-capable first, workers-only
   // instead of omitting them, so the split must be exact: selectable = the
   // god-eligible set, workersOnly = everything a worker can run but Michael
   // cannot. Checked with every engine offered: that is the layout when
-  // BUILD_ENGINES brings the others back. Claude, Codex and Gemini all drain
-  // the inbox, so none is workers only (the inbox-less Kimi and Copilot were
-  // removed, owner 2026-11-11). OpenCode is the one workers-only engine: it
-  // drains no inbox mail until the Phase 3 bridge lands (docs/designs/opencode.md).
+  // BUILD_ENGINES brings the others back. Claude, Codex, Gemini and OpenCode
+  // all drain the inbox — OpenCode since the Phase 3 bridge
+  // (docs/designs/opencode.md) — so none is workers only (the inbox-less
+  // Kimi and Copilot were removed, owner 2026-11-11).
   const { eligible, workersOnly } = onboardingEngineChoices(AGENT_PROVIDER_PRESETS.map((p) => p.id));
   assert.deepEqual(
     eligible.map((preset) => preset.id),
     modelProvidersForAgent(true).map((preset) => preset.id),
     'selectable rows are exactly the god-eligible engines, same order'
   );
-  assert.deepEqual(eligible.map((preset) => preset.id), ['claude', 'codex', 'gemini']);
-  assert.deepEqual(workersOnly.map((preset) => preset.id), ['opencode']);
+  assert.deepEqual(eligible.map((preset) => preset.id), ['claude', 'codex', 'gemini', 'opencode']);
+  assert.deepEqual(workersOnly.map((preset) => preset.id), []);
 });
 
 test('God only sees providers that can drain hive inbox messages', () => {
-  // God-eligible = supportsModel && canReceiveInbox: all three kept engines.
+  // God-eligible = supportsModel && canReceiveInbox: all four kept engines
+  // (OpenCode since the Phase 3 bridge).
   assert.deepEqual(
     modelProvidersForAgent(true).map((preset) => preset.id),
-    ['claude', 'codex', 'gemini']
+    ['claude', 'codex', 'gemini', 'opencode']
   );
   assert.deepEqual(
     modelProvidersForAgent(false).map((preset) => preset.id),
@@ -125,12 +126,13 @@ test('this build offers Claude Code and OpenCode at setup, and keeps Codex and G
   // Codex and Gemini stay wired so each can come back by adding its id to
   // BUILD_ENGINES, with no other change (the rest went 2026-11-11).
   // OpenCode came back on the opencode branch (2026-12-08) as a workers-only
-  // engine: offered at setup, but Michael still runs on Claude until the
-  // Phase 3 bridge lands (docs/designs/opencode.md).
+  // engine and graduated with the Phase 3 bridge (2026-12-09): offered at
+  // setup, and Michael may run on it — its resume is the serve API session
+  // id, not a CLI flag (docs/designs/opencode.md).
   assert.deepEqual([...BUILD_ENGINES], ['claude', 'opencode']);
   const { eligible, workersOnly } = onboardingEngineChoices();
-  assert.deepEqual(eligible.map((preset) => preset.id), ['claude']);
-  assert.deepEqual(workersOnly.map((preset) => preset.id), ['opencode'], 'OpenCode is offered as a worker, not as Michael');
+  assert.deepEqual(eligible.map((preset) => preset.id), ['claude', 'opencode']);
+  assert.deepEqual(workersOnly.map((preset) => preset.id), [], 'no workers-only engine is offered in this build');
   for (const id of ['codex', 'gemini']) {
     assert.ok(AGENT_PROVIDER_PRESETS.some((p) => p.id === id), `${id} preset must stay in the code`);
   }

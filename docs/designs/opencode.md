@@ -26,8 +26,10 @@ written before these were fixed.
    only. The password changes on every start by design.
 2. **Scope: OpenCode is the main engine for new businesses; Claude stays
    available, not deleted.** `BUILD_ENGINES` is `['claude', 'opencode']`.
-   OpenCode is workers-only in v1 (see 5): Michael still runs on Claude
-   until the lifecycle bridge lands.
+   OpenCode was workers-only in v1 (see 5): Michael still runs on Claude
+   until the lifecycle bridge lands — Phase 3 landed it, so OpenCode now
+   receives inbox mail too (the drain goes over HTTP, never by typing into
+   the serve PTY).
 3. **Michael's model: local Qwen4 via vLLM, `local/qwen4-opencode`, with the
    `xhigh` adapter where applicable.** The vLLM provider is
    `http://localhost:8000/v1` (see `src/main/opencodeConfig.ts`). The adapter
@@ -58,13 +60,21 @@ written before these were fixed.
    god-eligible requirement is unchanged. When Phase 3 lands
    (bridge + idle-polling fallback + inbox drain), flip `canReceiveInbox`
    to `true` and update the bar test — do not flip it before then.
+   **Phase 3 landed 2026-12-09** (see `docs/opencode-phase3-evidence.md`):
+   `canReceiveInbox` is now `true` and the bar test counts the serve API
+   session id as resume (the watcher reuses the recorded id on respawn),
+   so OpenCode passes the whole bar with no CLI flag at all.
 6. **Versions pinned for this slice:** OpenCode **2.2.7** (same version the
    Qwen4 adapter previews were evaluated with), Node **20+** (repo
    `engines` already requires `>=20`).
 
 ## What this slice does NOT do
 
-- No lifecycle bridge / inbox drain (Phase 3).
+- No lifecycle bridge / inbox drain (Phase 3) — **done 2026-12-09, see
+  `docs/opencode-phase3-evidence.md`**: the hive plugin
+  (`src/main/opencodeBridge.ts`) + polling watcher
+  (`src/main/opencodeWatcher.ts`) + the HookServer `opencode` handler, and
+  `canReceiveInbox` flipped to `true`.
 - No folder-veto plugin (Phase 4) — permissions in `opencode.json` plus the
   veto path list are the only enforcement; see the known regression in §4.
 - No Claude connectors (HubSpot, Gmail, QuickBooks, …) — those are read from

@@ -27,6 +27,21 @@ export const OPENCODE_VERSION = '2.2.7';
 /** The local Qwen4 model served by vLLM on Ricardo's machine. */
 export const OPENCODE_DEFAULT_MODEL = 'local/qwen4-opencode';
 
+/** The Qwen4 model's declared context window (see buildOpencodeConfig's
+ *  model limit). The bridge reports it as the context size on usage frames,
+ *  so the HookServer's context gauge has a real limit for OpenCode agents
+ *  (their status comes from usage events, not a Claude status line). */
+export const OPENCODE_DEFAULT_CONTEXT_LIMIT = 262144;
+
+/** Splits a `providerID/model` ref (e.g. `local/qwen4-opencode`) into the
+ *  `{providerID, id}` shape the serve API's session create takes. A bare id
+ *  with no slash reads as the local provider's model. */
+export function opencodeModelRef(model: string): { providerID: string; id: string } {
+  const slash = model.indexOf('/');
+  if (slash <= 0) return { providerID: 'local', id: model };
+  return { providerID: model.slice(0, slash), id: model.slice(slash + 1) };
+}
+
 /** vLLM's OpenAI-compatible endpoint. The adapter preview was evaluated
  *  with thinking at `xhigh`; that is a property of the vLLM serving config,
  *  not of this file. */

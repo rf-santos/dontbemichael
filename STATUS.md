@@ -1,54 +1,35 @@
-# STATUS — `opencode` branch (overnight work, 2026-12-08 → 2026-12-09)
+# STATUS — `opencode` branch (2026-12-08 → 2026-12-09)
 
 Base: upstream `main` at `6de1c45eaa3afe1a9aced99ff2e116546306cc30`.
 Branch: `opencode`. Working copy: this repo.
 
-## ⛔ BLOCKER — GitHub push is blocked, not by the code
+## ✅ Published to GitHub (2026-12-09 morning)
 
-Forking `agentvivekkumar/dontbemichael` into `rf-santos/dontbemichael` and
-creating the repository both fail with the same error from the GitHub API:
+Fork: https://github.com/rf-santos/dontbemichael (public, fork of
+`agentvivekkumar/dontbemichael`, main = `6de1c45e`).
+Remote branch `opencode` = `cf3c1d4` — a single snapshot commit squashing
+the 9 local Phase 0–2 commits (20 files), pushed via the GitHub MCP
+snapshot push (terminal `git push` has no credentials here; the App-token
+fork API returns 403 on upstream because the App is not installed on
+`agentvivekkumar`'s repo — the fork was created in the browser with
+Ricardo's GitHub login instead).
 
-```
-failed to fork repository: POST https://api.github.com/repos/agentvivekkumar/dontbemichael/forks: 403 Resource not accessible by integration []
-failed to create repository: POST https://api.github.com/user/repos: 403 Resource not accessible by integration []
-```
+History reconciled 2026-12-09: local `opencode` was reset to `cf3c1d4`
+(`git diff fork/opencode..opencode` was empty before the reset), so all
+Phase 3–12 work builds on the published commit. Do NOT push the old
+9-commit local history over it.
 
-OAuth itself works (identity confirmed: `rf-santos`, Ricardo Filipe dos
-Santos). The failure is the **Muse GitHub App installation**: the app has
-not been installed on any repository/account, so its integration token can
-read public data but cannot write (fork / create repo / push).
-
-**To unblock the push, Ricardo must click the "Select repositories" link
-already sent in chat** — it opens
-`https://github.com/apps/meta-muse-ai/installations/new` — and install the
-app, selecting at least the `dontbemichael` repository (or "All
-repositories"). Then come back to the chat and the push can run:
-`git push -u fork opencode` from this working copy (remote `fork` already
-points at `https://github.com/rf-santos/dontbemichael.git`, which will
-exist once the fork is created).
-
-Until then, **all work lives only in this local working copy** — nothing
-has been pushed, and no fork exists on GitHub yet (verified: search for
-`dontbemichael in:name user:rf-santos` returns 0 results; re-checked
-21:52 WET, still 0).
-
-Local commits on branch `opencode` (ready to push, remote `fork` already
-points at `https://github.com/rf-santos/dontbemichael.git`):
-
-- `7de52e6` Phase 0: OpenCode design decisions and branch status
-- `76f9974` Phase 1: OpenCode preset, un-retired, in BUILD_ENGINES (workers-only)
-- `fd1cb60` Phase 2: OpenCode spawn files, serve client, and spike evidence
-- `eaba77d` STATUS: record local commits and the push command for once the GitHub App is installed
-- `cddb524` Fix test fallout from the OpenCode engine (catalog, ENGINES, protocol check)
-
-Once the app is installed, push with: `git push -u fork opencode`
-from `~/workspace/dontbemichael-opencode`.
+Phases 3–12 are in progress (approved by Ricardo 2026-12-09 08:16 WET).
+Push method for new work: GitHub MCP `push-files` snapshot only, changed
+files only, ≤2000 files / 16 MiB UTF-8, no binaries, no deletions; sync
+record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
 
 ## Progress
 
 - [x] Phase 0 — decisions recorded in `docs/designs/opencode.md`
 - [x] Phase 1 — OpenCode preset, un-retired, `BUILD_ENGINES`
-      (`['claude', 'opencode']`, OpenCode workers-only); model catalog entry
+      (`['claude', 'opencode']`, OpenCode workers-only at the time —
+      it graduated with the Phase 3 bridge, 2026-12-09); model catalog entry
       `local/qwen4-opencode`; `providerAutomation` entry (`null`/`null` —
       no TUI to type into in serve mode)
 - [x] Phase 2 — `ensureAgent()` OpenCode branch, `opencodeConfig.ts`,
@@ -105,9 +86,52 @@ from `~/workspace/dontbemichael-opencode`.
       checkout — see the morning report; it needs Ricardo's go-ahead before
       anything is run inside it. (The `/tmp` worktree made for it was wiped
       by a VM restart at ~23:07 WET; the check would need to be re-done.)
-- [ ] Push to `rf-santos/dontbemichael`, branch `opencode` — BLOCKED (see above)
+- [x] Phase 3 — lifecycle bridge, done 2026-12-09 (stub provider only;
+      no real model). New `src/main/opencodeBridge.ts` (per-agent plugin
+      at `<agentDir>/.opencode/plugin/hive.js`, `Plugin.define` API,
+      posts to the HookServer on `HIVE_SOCK` under one shared per-start
+      seal) + `src/main/opencodeWatcher.ts` (2 s polling fallback; idle
+      via `GET /api/session/{id}` `time.idle >= time.busy` — there is NO
+      `/api/session/status` in 2.2.7) + `opencode` handler in
+      `src/main/hooks.ts` (reuses `drainForStop()`, stuck detection,
+      tool gates, breaker feed; Claude path untouched). Wired into the
+      OpenCode spawn path (`hive.ts` installs the plugin, shares one
+      seal for server password + hook token — fixing a Phase 2
+      double-mint bug that retired the seal; `index.ts` starts/stops
+      the watcher; `useHive.ts` PTY-typing guards). `canReceiveInbox`
+      flipped to `true` in the OpenCode preset and the readiness bar
+      counts the serve-API session id as resume. Evidence:
+      `docs/opencode-phase3-evidence.md`. Live acceptance (run 4,
+      2026-12-09 08:53 WET, harness `/tmp/oc3/accept/run-acceptance.cjs`,
+      real `opencode serve` 2.2.7 + stub provider): A task finish →
+      inbox drain via plugin PASS (session
+      `ses_da5fe7d7bffeJuvBoDgLbqO1N1`, 2 Stop frames, drain prompt in
+      messages, cursor advanced); B looping agent → breaker `stop`
+      PASS (24 tool frames, beats healthy→steering 8×→constrained
+      9×→stopped 11× identical `Read`, `hardStop: true`); C permission
+      ask → Michael PASS (fresh session
+      `ses_da5fe084affemdGre5U79nJwby`, `read` = `ask`, god inbox 0→1,
+      "Pam is stuck"); D plugin down → watcher drains PASS (0 Stop
+      frames, watcher drained, same session id resumed across two
+      serve restarts). Unit tests: new `test/opencode-bridge.test.cjs`
+      (14 tests); `npm run typecheck` green (node + web); affected
+      files 38/38 pass (opencode-bridge, opencode, engine-readiness,
+      provider-config). Full suite 2026-12-09: 4569 tests, 4500 pass,
+      16 fail (baseline 4553/4484/16 — the 16 new tests all pass, failure
+      count unchanged; 15 of the 16 are the known environmental set and
+      the 16th was a real source-pin break in
+      `test/silent-engine-wiring.test.cjs` from the new observer feed
+      line, fixed by pinning the opencode feed explicitly in that test).
+      Still unverified: real Qwen4/vLLM on Ricardo's
+      machine or a Mac; `webfetch` permission-ask live (hook denies it
+      first — ask proven via `read`); PTY kill on breaker stop
+      (reviewed, not executed — no PTY in the harness). Ricardo should
+      still keep Michael on Claude for now (later-phase gaps: question
+      tool off, MCP/connectors Phase 9, memory/skills Phase 7, costs
+      Phase 8).
+- [x] Push to `rf-santos/dontbemichael`, branch `opencode` — done 2026-12-09, `cf3c1d4` (see above)
 
-## What is NOT done (Phases 3–12)
+## What is NOT done (Phases 4–12)
 
 Lifecycle bridge / inbox drain, folder-veto plugin, setup/onboarding
 generalisation beyond the engine lists, model catalog beyond the OpenCode

@@ -13,14 +13,15 @@
  * Gemini CLI, the two engines closest to being offered, so a change to their
  * presets cannot quietly lose one of these.
  *
- * OpenCode is the exception that proves the bar, not a hole in it: it is
- * offered as a WORKERS-ONLY engine (docs/designs/opencode.md), so it must
- * pass every check except the two that need the Phase 3 lifecycle bridge —
+ * OpenCode is the exception that proves the bar, not a hole in it: it was
+ * offered as a WORKERS-ONLY engine (docs/designs/opencode.md), so it had
+ * to pass every check except the two that need the Phase 3 lifecycle bridge —
  * receiving inbox mail, and resuming via a CLI flag (it resumes through the
- * serve API session id instead). Those two gaps are pinned exactly below:
- * if OpenCode loses anything else, or gains inbox drain without the bridge,
- * this test fails. A god-eligible engine (canReceiveInbox) must still pass
- * the whole bar — Michael cannot run on a worker.
+ * serve API session id instead). Phase 3 landed the bridge on 2026-12-09,
+ * so the inbox gap is closed and the bar counts the serve API session id
+ * as resume — OpenCode now passes the whole bar. A god-eligible engine
+ * (canReceiveInbox) must still pass the whole bar — Michael cannot run on
+ * a worker.
  *
  * It covers the preset only. Runtime wiring (MCP servers, writable folders,
  * usage and context data, memory tidy up) is tracked in TODOS.md.
@@ -42,7 +43,13 @@ const BAR = {
     p.hiveAware || ap.bridgeOf(p.id) ? '' : 'no hiveAware flag and no hook or proxy bridge',
   'can receive inbox mail': (p) => (p.canReceiveInbox ? '' : 'canReceiveInbox is false'),
   'can resume a session after a restart': (p) =>
-    p.resumeFlag || p.resumeSubcommand ? '' : 'no resumeFlag or resumeSubcommand',
+    p.resumeFlag || p.resumeSubcommand || (p.bridge && p.bridge.kind === 'server')
+      ? '' : 'no resumeFlag or resumeSubcommand',
+  // A `server` bridge resumes through the serve API session id (`ses_...`,
+  // stored in the registry by recordSession and reused by the watcher on
+  // respawn) instead of a CLI flag — Phase 3 proved that path, so it counts
+  // as resume here. The preset still carries no resumeFlag/resumeSubcommand,
+  // and the opencode test below pins that.
   'can run unattended': (p) => (p.autoModeFlag ? '' : 'no autoModeFlag'),
   'takes a model': (p) =>
     !p.supportsModel ? 'supportsModel is false' : p.modelFlag ? '' : 'supportsModel without a modelFlag',
@@ -69,19 +76,21 @@ test('every engine this build offers meets the preset readiness bar', () => {
   }
 });
 
-test('OpenCode, the workers-only engine, meets the bar except the two named Phase 3 gaps', () => {
-  // Value: protects=OpenCode is offered only as a worker, with its two missing jobs named and nothing else missing; fails_when=it loses start/seed/lifecycle/unattended/model/install, or gains inbox/resume without the bridge; why_new=opencode branch 2026-12-08, docs/designs/opencode.md §5; seam=pure; no_claim=the bridge itself (Phase 3) or a live serve
+test('OpenCode meets the whole bar: inbox via the Phase 3 bridge, resume via the serve API', () => {
+  // Value: protects=OpenCode is offered with inbox drain since the Phase 3 bridge, and its resume is the serve API session id, not a CLI flag; fails_when=it loses start/seed/lifecycle/unattended/model/install/inbox, or gains a resume flag without the serve resume going away; why_new=opencode branch Phase 3 2026-12-09, docs/designs/opencode.md §5; seam=pure; no_claim=the bridge itself (see test/opencode-bridge.test.cjs) or a live serve
   assert.deepEqual(
     gaps('opencode'),
-    [
-      'can receive inbox mail (canReceiveInbox is false)',
-      'can resume a session after a restart (no resumeFlag or resumeSubcommand)'
-    ],
-    'OpenCode must miss exactly these two — inbox drain and CLI resume are Phase 3'
+    [],
+    'OpenCode must miss nothing — inbox drain is Phase 3 (done), resume is the serve API session id'
   );
   // And the two it does have, by the serve architecture, not by accident:
   assert.equal(ap.providerPreset('opencode').seedDelivery, 'agent-file', 'seed prompt rides in the generated agent file');
   assert.deepEqual(ap.bridgeOf('opencode'), { kind: 'server' }, 'lifecycle is reported over the serve API');
+  assert.equal(ap.providerPreset('opencode').canReceiveInbox, true, 'Phase 3 bridge drains the inbox');
+  // Still no CLI resume: the session id is the resume key (the watcher
+  // reuses the recorded id on respawn), never a --resume flag.
+  assert.equal(ap.providerPreset('opencode').resumeFlag, undefined, 'resume is via the serve API session id, not a flag');
+  assert.equal(ap.providerPreset('opencode').resumeSubcommand, undefined);
 });
 
 for (const id of ['codex', 'gemini']) {
@@ -94,6 +103,16 @@ test('the readiness bar rejects a preset that cannot resume or receive mail', ()
   const preset = { ...ap.providerPreset('codex'), resumeFlag: undefined, resumeSubcommand: undefined, canReceiveInbox: false };
   const failed = Object.entries(BAR).filter(([, check]) => check(preset)).map(([name]) => name);
   assert.deepEqual(failed, ['can receive inbox mail', 'can resume a session after a restart']);
+});
+
+test('the readiness bar counts serve-API resume as resume, and only for a server bridge', () => {
+  const opencode = ap.providerPreset('opencode');
+  assert.equal(BAR['can resume a session after a restart'](opencode), '');
+  assert.equal(
+    BAR['can resume a session after a restart']({ ...opencode, bridge: undefined }),
+    'no resumeFlag or resumeSubcommand',
+    'without the server bridge the missing flag is a gap again'
+  );
 });
 
 test('the model check names why it failed', () => {

@@ -151,6 +151,9 @@ import { autoMemoryFolders, eraseMemoryTargets, foldersFromRoster, gitTopOf, ids
 import { groupMembers, hardKillTree, isAlive, KILL_GRACE_MS, snapshotRemains } from './procKill';
 import { ControlRegistry } from './control';
 import { WorkerWakeWatchdog, type WorkerWakeFacts } from './workerWake';
+import { OpencodeClient } from './opencodeServer';
+import { OpencodeWatcher } from './opencodeWatcher';
+import { opencodeServerPort } from './opencodeConfig';
 import { inboxNudgeText } from '../shared/hiveNudge';
 import { resolveGodName } from '../shared/godIdentity';
 import { SHOW_DELIVERY_SWITCH, SHOW_LOCAL_GIT, SHOW_MAILBOXES, SHOW_WHATSAPP } from '../shared/buildFeatures';
@@ -603,6 +606,49 @@ const researchGoal = makeResearchGoal(() => trustLayer, RESEARCH_WORK_STYLE, (li
 // background window can't leave a worker parked on an unread inbox forever).
 // HookServer feeds it the hook stream so a permission/HITL prompt blocks nudges.
 const workerWake = new WorkerWakeWatchdog();
+// OpenCode lifecycle watchers (Phase 3): one per live OpenCode agent — the
+// polling fallback for the hive plugin (opencodeWatcher.ts). Keyed by agent
+// id; started next to the spawn, stopped when the agent's terminal goes
+// away. The plugin is the fast path; the watcher also owns session
+// bootstrap (Phase 2 left no session driver).
+const opencodeWatchers = new Map<string, OpencodeWatcher>();
+
+/** Start (or restart) the polling watcher for a spawned OpenCode agent. */
+function startOpencodeWatcher(agentId: string, role: string, model: string | undefined): void {
+  try { opencodeWatchers.get(agentId)?.stop(); } catch { /* already gone */ }
+  const password = hive.hookTokenFor(agentId);
+  if (!password) {
+    console.warn(`[opencode-watcher] no hook secret for ${agentId}; watcher not started (spawn a new session first)`);
+    return;
+  }
+  const client = new OpencodeClient(opencodeServerPort(agentId), { password });
+  const watcher = new OpencodeWatcher({
+    agentId,
+    role,
+    model,
+    client,
+    sessionId: () => {
+      try { return hive.registry().agents[agentId]?.sessionId; } catch { return undefined; }
+    },
+    setSessionId: (id) => { try { hive.recordSession(agentId, id); } catch { /* best-effort */ } },
+    drain: () => hive.drainForStop(agentId),
+    isPaused: () => {
+      const snap = control.snapshot(agentId);
+      return snap.paused || snap.halted || snap.autoDeliveryPaused;
+    },
+    log: (message) => console.log(message)
+  });
+  opencodeWatchers.set(agentId, watcher);
+  watcher.start();
+}
+
+/** Stop and forget an agent's watcher (terminal teardown / pause / quit). */
+function stopOpencodeWatcher(agentId: string): void {
+  const watcher = opencodeWatchers.get(agentId);
+  if (!watcher) return;
+  opencodeWatchers.delete(agentId);
+  try { watcher.stop(); } catch { /* already gone */ }
+}
 // When each agent last accepted a prompt, so a typed nudge can confirm it
 // landed (shared/submitConfirm.ts).
 const promptSubmits = new PromptSubmits();
@@ -627,6 +673,9 @@ const hookServer = new HookServer(
       else if (event === 'Stop') pulseTelemetry.record({ agentId, kind: 'stop', ts: Date.now() });
     }
     workerWake.noteHook(agentId, event, message, Date.now(), subagent);
+    // The OpenCode watcher's HITL guard gets the same feed, so a permission
+    // prompt blocks its drain prompts exactly like it blocks workerWake's.
+    if (agentId) opencodeWatchers.get(agentId)?.noteHook(event, message);
     // Any event, a Claude status tick included, is a check in (issue #326);
     // the event name tells it when a long tool call starts and ends.
     silentWatch?.noteHook(agentId, event);
@@ -1817,6 +1866,7 @@ function pausePty(id: string): void {
   ptyToAgent.delete(id);
   pausedPty.set(id, agentId);
   try { workerWake.forget(agentId, id); } catch { /* best-effort */ }
+  try { stopOpencodeWatcher(agentId); } catch { /* best-effort */ }
   try { breaker.forget(agentId); } catch { /* best-effort */ }
   // The restart is a new terminal with its own usage counter.
   try { telemetry.forgetAgent(agentId); } catch { /* best-effort */ }
@@ -1845,6 +1895,8 @@ function teardownPty(id: string, opts: { keepWorktree?: boolean } = {}): void {
     ptyToAgent.delete(id);
     // Drop watchdog state so a dead agent can't get nudged or leak its grace.
     try { workerWake.forget(agentId, id); } catch { /* best-effort */ }
+    // Drop its OpenCode watcher too: a dead server has nothing to poll.
+    try { stopOpencodeWatcher(agentId); } catch { /* best-effort */ }
     // Drop breaker state so a dead agent can't leak/zombie a tripped level.
     try { breaker.forget(agentId); } catch { /* best-effort */ }
     // A replacement using this id needs a new usage counter, not the dead PTY's.
@@ -4092,6 +4144,16 @@ async function spawnAgentCore(opts: AgentSpawnOptions, owner: Electron.WebConten
     // Worker inbox-wake watchdog (#151): boot grace starts at spawn so the
     // initial orientation prompt is never mistaken for an idle agent.
     workerWake.noteSpawn(opts.id);
+    // OpenCode agents (Phase 3): their PTY runs `opencode serve`, so the
+    // watcher — not workerWake — owns their wake path: it polls the session
+    // over HTTP and drains by prompt. workerWake never types into a serve
+    // PTY (see runWorkerWakeBeat's skip below).
+    if (opts.hive.provider === 'opencode') {
+      try {
+        const meta = hive.registry().agents[opts.hive.id];
+        startOpencodeWatcher(opts.hive.id, opts.hive.role ?? meta?.role ?? 'worker', meta?.model);
+      } catch (e) { console.error(`[opencode-watcher] start failed for ${opts.hive.id}:`, e); }
+    }
   }
   // Pre-accept Claude Code's bypass-mode warning + folder-trust dialog so the
   // agent (spawned with --permission-mode bypassPermissions) doesn't stall on an
@@ -7447,6 +7509,9 @@ const safeClearer = new SafeClearer({
     const out: ReturnType<SafeClearDeps['agents']> = [];
     for (const [id, a] of Object.entries(reg.agents ?? {})) {
       if (a?.archived) continue;
+      // OpenCode agents are never cleared by typing: their PTY runs
+      // `opencode serve`, and `/clear` typed into it clears nothing.
+      if (a?.provider === 'opencode') continue;
       const ptyId = ptyForAgent(id);
       if (!ptyId) continue;
       const snap = control.snapshot(id);
@@ -7543,6 +7608,9 @@ function runWorkerWakeBeat(): void {
   const facts: WorkerWakeFacts[] = [];
   for (const [agentId, a] of Object.entries(reg.agents)) {
     if (agentId === reg.godId || a?.archived) continue;
+    // OpenCode agents are never typed into: their PTY runs `opencode serve`,
+    // and the OpencodeWatcher drains them over HTTP instead.
+    if (a?.provider === 'opencode') continue;
     // Nothing types into a terminal the usage limit has stopped (issue 124).
     if (heldByBreak(officeBreak.view(), a?.provider)) continue;
     const ptyId = ptyForAgent(agentId);
@@ -7662,6 +7730,10 @@ function stopAlwaysOnBeats(): void {
   for (const t of [fleetTimer, breakerBeatTimer, workerWakeTimer, safeClearTimer, pulseFlushTimer, pulseTickTimer, pulsePresenceTimer]) {
     if (t) clearInterval(t);
   }
+  for (const watcher of opencodeWatchers.values()) {
+    try { watcher.stop(); } catch { /* already gone */ }
+  }
+  opencodeWatchers.clear();
   fleetTimer = breakerBeatTimer = workerWakeTimer = safeClearTimer = pulseFlushTimer = pulseTickTimer = pulsePresenceTimer = null;
   if (officeBreakTimer) clearTimeout(officeBreakTimer);
   officeBreakTimer = null;

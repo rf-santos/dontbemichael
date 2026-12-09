@@ -104,7 +104,8 @@ import { DURABLE_OPS, isHeldRename, NO_SYNC_OPS, NO_WAIT_OPS, RENAME_RETRY_MS, s
 import { appendHiveFile, isInside, plainFolderBelow, readHiveText, writeHiveFile } from './hiveFile';
 import { exitCause } from '../shared/agentExit';
 import { TELEMETRY_TOKEN_HEADER } from './telemetry';
-import { generateOpencodeAgentFiles, opencodeServeArgs, opencodeServerPort } from './opencodeConfig';
+import { generateOpencodeAgentFiles, opencodeServeArgs, opencodeServerPort, OPENCODE_DEFAULT_CONTEXT_LIMIT } from './opencodeConfig';
+import { installOpencodePlugin } from './opencodeBridge';
 
 /** A thread id an agent wrote, kept only when it is a plain token. */
 function safeConversation(v: unknown): v is string {
@@ -841,6 +842,14 @@ export class HiveManager {
     return this.hookTokens.has(agentId);
   }
 
+  /** The hook secret for an agent's current start, in memory only. The
+   *  OpenCode watcher needs it: the server password IS the hook token
+   *  (ensureAgent mints one secret for both), so the watcher builds its
+   *  client with it. Never written to disk; a new start retires it. */
+  hookTokenFor(agentId: string): string | undefined {
+    return this.hookTokens.get(agentId);
+  }
+
   /** The agent a hook secret belongs to, or undefined for a missing, unknown
    *  or retired one. */
   hookTokenOwner(token: unknown): string | undefined {
@@ -1514,10 +1523,12 @@ export class HiveManager {
     // process itself; the spawn handler's `settingsApplied` check passes
     // because OpenCode takes no `--settings` (see index.ts).
     //
-    // Workers-only in v1: the preset's `canReceiveInbox` is false, so the
-    // router bounces mail to Michael until the Phase 3 bridge lands, and
-    // resume is by serve session id (`ses_...`, recorded by recordSession),
-    // not a CLI flag. No Claude settings file is written for these agents.
+    // Phase 3 lifecycle bridge (opencodeBridge.ts + opencodeWatcher.ts):
+    // the hive plugin posts lifecycle events to the HookServer and drains
+    // the inbox at Stop; the watcher polls as a fallback and owns session
+    // bootstrap. Resume is by serve session id (`ses_...`, recorded by
+    // recordSession), not a CLI flag. No Claude settings file is written
+    // for these agents.
     if (meta.provider === 'opencode') {
       const prompt = this.injectedPrompt(meta, dir, root, opts.knowledgeGraph ?? false, opts.kgCliPath, opts.businessFolder, opts.docTextCliPath, opts.kgRoot, opts.meaningSearch, opts.business);
       this._injectedPrompts.set(meta.id, prompt);
@@ -1530,15 +1541,35 @@ export class HiveManager {
         isGod: !!meta.isGod,
         folderPolicy: opts.folderPolicy
       });
+      // Phase 3 lifecycle bridge: the hive plugin (opencodeBridge.ts) is
+      // installed into the agent folder on every spawn, and the server's
+      // process env carries the HookServer socket + seal so the plugin can
+      // post lifecycle events, plus the context limit its usage frames
+      // report. The watcher (opencodeWatcher.ts, started by the main
+      // process next to the spawn) is the polling fallback when the plugin
+      // is down. A failed plugin install never blocks the spawn — the
+      // watcher still drains — but it is logged, so a silently bridgeless
+      // agent is diagnosable from the log alone.
+      try {
+        installOpencodePlugin(dir);
+      } catch (e) {
+        console.error(`[hive] installOpencodePlugin failed for ${meta.id}:`, e);
+      }
+      const sock = this.sockPath();
+      if (sock) env.HIVE_SOCK = sock;
+      env.OPENCODE_CONTEXT_LIMIT = String(OPENCODE_DEFAULT_CONTEXT_LIMIT);
       const port = opencodeServerPort(meta.id);
       env.OPENCODE_PORT = String(port);
       env.OPENCODE_SERVER_DIR = dir;
       // The server's password, set per start (opencodeServer.ts): with
       // OPENCODE_SERVER_PASSWORD set, `opencode serve` prints no generated
       // password and accepts this one; the client authenticates with Basic
-      // `opencode:<password>`. A fresh per-start secret, like HIVE_HOOK_SEAL
-      // above, held in memory only — never written to disk.
-      env.OPENCODE_SERVER_PASSWORD = this.mintHookToken(meta.id);
+      // `opencode:<password>`. It is the SAME secret as HIVE_HOOK_SEAL
+      // above — one mint per start, shared by the server password and the
+      // plugin's hook seal — held in memory only, never written to disk.
+      // (Minting a second token here would retire the seal the env above
+      // already carries, and every plugin frame would be refused.)
+      env.OPENCODE_SERVER_PASSWORD = env.HIVE_HOOK_SEAL;
       const deg = rosterNote ? { degraded: rosterNote } : {};
       return { args: opencodeServeArgs(port), env, ...deg };
     }

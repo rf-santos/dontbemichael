@@ -7,7 +7,9 @@
  * (onRetiredEngine). OpenCode was removed then too and brought back on the
  * `opencode` branch (2026-12-08) as a workers-only engine: it drains no inbox
  * mail and resumes via the serve API session id, not a CLI flag, until the
- * Phase 3 lifecycle bridge lands.
+ * Phase 3 lifecycle bridge lands — landed 2026-12-09 (opencodeBridge.ts +
+ * opencodeWatcher.ts), so it drains inbox mail now; resume stays via the
+ * serve API session id.
  * Each provider declares how to build its spawn command (model/auto-mode flags) and
  * whether it accepts the hive's Claude-specific identity injection
  * (`--append-system-prompt` + `--settings`).
@@ -26,7 +28,8 @@ export type AgentProvider = 'claude' | 'codex' | 'gemini' | 'opencode';
  *  installed (codex/gemini). Codex's is derived from the legacy `hookBridge` by
  *  `bridgeOf`. OpenCode reports lifecycle over its own server instead
  *  (`{kind:'server'}`): session status is polled through
- *  `src/main/opencodeServer.ts`; there is no hook shim until Phase 3. */
+ *  `src/main/opencodeServer.ts`; the hive plugin (opencodeBridge.ts, Phase 3)
+ *  posts lifecycle events to the HookServer instead. */
 export type BridgeDescriptor = { kind: 'hooks'; shim: 'codex' | 'gemini' } | { kind: 'server' };
 
 /** How the agent's identity, house rules, folder boundaries, work style and
@@ -145,11 +148,12 @@ export interface AgentProviderPreset {
 }
 
 /** The engines this build offers the owner. Claude Code is the orchestrator's
- *  engine; OpenCode joins as a workers-only engine (docs/designs/opencode.md):
- *  it runs team members but cannot run Michael until the Phase 3 lifecycle
- *  bridge lands (no inbox drain, no CLI resume). The Codex and Gemini presets
- *  stay below, fully wired, so bringing one back means adding its id here and
- *  nothing else. Setup's manager step reads this. */
+ *  engine; OpenCode joins as a worker engine (docs/designs/opencode.md):
+ *  it runs team members and, since the Phase 3 lifecycle bridge, drains
+ *  their inbox mail over HTTP. Resume is by serve session id, not a CLI
+ *  flag. The Codex and Gemini presets stay below, fully wired, so
+ *  bringing one back means adding its id here and nothing else. Setup's
+ *  manager step reads this. */
 export const BUILD_ENGINES: readonly AgentProvider[] = ['claude', 'opencode'];
 
 export const AGENT_PROVIDER_PRESETS: AgentProviderPreset[] = [
@@ -262,9 +266,14 @@ export const AGENT_PROVIDER_PRESETS: AgentProviderPreset[] = [
     // NOT a PTY CLI in the Claude/Codex/Gemini sense: `ensureAgent()` returns
     // `serve` args and the per-agent files (`AGENTS.md`,
     // `.opencode/agent/<role>.md`, `opencode.json`) that carry the hive
-    // protocol, and `opencodeServer.ts` drives the session. Workers-only in
-    // v1: no inbox drain and no CLI resume until the Phase 3 bridge lands,
-    // so Michael cannot run on it yet (see the readiness bar).
+    // protocol, and `opencodeServer.ts` drives the session. Phase 3 landed
+    // the lifecycle bridge (opencodeBridge.ts: the hive plugin posts events
+    // to the HookServer and drains the inbox at Stop) plus the polling
+    // watcher (opencodeWatcher.ts), so it can receive inbox mail: the drain
+    // goes over HTTP, never by typing into the serve PTY (see the
+    // `provider === 'opencode'` guards in useHive.ts and index.ts).
+    // Resume is via the serve API session id, not a CLI flag — hence no
+    // resumeFlag/resumeSubcommand, and the readiness bar still names that.
     id: 'opencode',
     label: 'OpenCode',
     defaultCommand: 'opencode',
@@ -279,9 +288,10 @@ export const AGENT_PROVIDER_PRESETS: AgentProviderPreset[] = [
     hiveAware: false,
     // Lifecycle comes from the server (session status over HTTP), not hooks.
     bridge: { kind: 'server' },
-    // False until Phase 3: the router bounces inbox mail to Michael instead
-    // of delivering it to an agent that cannot drain it.
-    canReceiveInbox: false,
+    // True since Phase 3: the plugin + watcher drain the inbox at Stop and
+    // on idle poll, so the router may deliver mail instead of bouncing it
+    // to Michael.
+    canReceiveInbox: true,
     // Local Qwen4 via vLLM; the xhigh adapter preview is only valid at xhigh
     // effort (docs/designs/opencode.md). Advisory + user-overridable.
     recommendedOrchestratorModel: 'local/qwen4-opencode',

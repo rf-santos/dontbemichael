@@ -5,7 +5,8 @@
  * (ChatGPT) and Gemini CLI, the same day: Grok, Kimi, Antigravity, Qwen,
  * Crush, Copilot, Cursor and a custom command. OpenCode was removed that day
  * too and came back on the `opencode` branch (2026-12-08) as a workers-only
- * engine, so it is NOT in the removed list any more. A team member, or
+ * engine — it graduated with the Phase 3 bridge (2026-12-09) — so it is NOT
+ * in the removed list any more. A team member, or
  * Michael, saved on a removed engine by an older build moves to Claude Code
  * when the office loads: the old command and model go, everything else about
  * the member stays. Claude, Codex, Gemini and OpenCode members are left alone.
@@ -38,7 +39,7 @@ const REMOVED_COMMANDS = [
 ];
 
 test('only Claude Code, Codex, Gemini and OpenCode are engines; the rest are gone', () => {
-  // Value: protects=the removed engines are removed and only those; fails_when=one comes back as a preset or a kept engine is dropped with them; why_new=owner 2026-11-11, only Gemini, Claude and ChatGPT, plus OpenCode back on the opencode branch (2026-12-08, workers-only); seam=pure; no_claim=what each kept engine does
+  // Value: protects=the removed engines are removed and only those; fails_when=one comes back as a preset or a kept engine is dropped with them; why_new=owner 2026-11-11, only Gemini, Claude and ChatGPT, plus OpenCode back on the opencode branch (2026-12-08, workers-only then, god-eligible since the Phase 3 bridge 2026-12-09); seam=pure; no_claim=what each kept engine does
   assert.deepEqual(P.AGENT_PROVIDER_PRESETS.map((p) => p.id), ['claude', 'codex', 'gemini', 'opencode']);
   for (const id of ['claude', 'codex', 'gemini', 'opencode']) assert.equal(P.isAgentProvider(id), true, id);
   for (const id of REMOVED) {

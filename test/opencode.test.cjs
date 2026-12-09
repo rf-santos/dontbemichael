@@ -45,7 +45,7 @@ test('OpenCode preset: pinned, workers-only, server-bridged', () => {
   assert.equal(preset.supportsModel, true);
   assert.equal(preset.modelFlag, '--model');
   assert.equal(preset.hiveAware, false);
-  assert.equal(preset.canReceiveInbox, false, 'workers-only until the Phase 3 bridge');
+  assert.equal(preset.canReceiveInbox, true, 'Phase 3 bridge landed: plugin + watcher drain the inbox');
   assert.equal(preset.resumeFlag, undefined, 'resume is via the serve API session id, not a flag');
   assert.equal(preset.resumeSubcommand, undefined);
   assert.equal(preset.recommendedOrchestratorModel, 'local/qwen4-opencode');
@@ -141,9 +141,13 @@ test('hive.ensureAgent has an OpenCode branch that generates files and serves', 
   const hive = fs.readFileSync(path.resolve(__dirname, '../src/main/hive.ts'), 'utf8');
   assert.match(hive, /if \(meta\.provider === 'opencode'\) \{/);
   assert.match(hive, /generateOpencodeAgentFiles\(dir, \{/);
+  assert.match(hive, /installOpencodePlugin\(dir\)/);
   assert.match(hive, /opencodeServeArgs\(port\)/);
   assert.match(hive, /env\.OPENCODE_PORT = String\(port\)/);
-  assert.match(hive, /env\.OPENCODE_SERVER_PASSWORD = this\.mintHookToken\(meta\.id\)/);
+  // One mint per start, shared by the seal and the server password: a second
+  // mint would retire the seal the env already carries (Phase 3 fix).
+  assert.match(hive, /env\.OPENCODE_SERVER_PASSWORD = env\.HIVE_HOOK_SEAL/);
+  assert.doesNotMatch(hive, /env\.OPENCODE_SERVER_PASSWORD = this\.mintHookToken\(meta\.id\)/);
   // And it does NOT write Claude settings for these agents (the branch returns first).
   const branch = hive.slice(hive.indexOf("if (meta.provider === 'opencode') {"));
   assert.doesNotMatch(branch.slice(0, branch.indexOf('if (!isHiveAwareProvider')), /hookSettings\(/);

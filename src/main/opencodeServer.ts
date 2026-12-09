@@ -139,12 +139,15 @@ export class OpencodeClient {
    * Creates a session; returns its `ses_...` id. `model` is the
    * `{providerID, id}` ref the API requires (e.g. `{providerID: 'local',
    * id: 'qwen4-opencode'}`); without it the server uses its configured
-   * default model.
+   * default model. `agent` is the role agent id (`.opencode/agent/<role>.md`):
+   * without it the session runs the default `build` agent and the role's
+   * permission map never applies (verified live, 2.2.7, 2026-12-09).
    */
-  async createSession(opts: { title?: string; model?: OpencodeModelRef } = {}): Promise<OpencodeSession> {
+  async createSession(opts: { title?: string; model?: OpencodeModelRef; agent?: string } = {}): Promise<OpencodeSession> {
     const res = await this.post(OPENCODE_API.createSession, {
       ...(opts.title ? { title: opts.title } : {}),
-      ...(opts.model ? { model: opts.model } : {})
+      ...(opts.model ? { model: opts.model } : {}),
+      ...(opts.agent ? { agent: opts.agent } : {})
     });
     if (!res.ok) throw new Error(`opencode create session failed: HTTP ${res.status}`);
     const data = unwrap<{ id?: string; title?: string; model?: OpencodeModelRef }>(await res.json());
@@ -196,6 +199,19 @@ export class OpencodeClient {
       }
       await new Promise((r) => setTimeout(r, 500));
     }
+  }
+
+  /**
+   * Sends a prompt to a session WITHOUT waiting for the reply. The prompt
+   * endpoint only enqueues the turn (the turn runs server-side), so the
+   * caller learns nothing by waiting — and the watcher must never block its
+   * beat on a turn. The inbox-drain prompt goes through here; a caller that
+   * needs the assistant's text uses `sendPrompt` instead.
+   */
+  async promptOnly(sessionId: string, text: string): Promise<string> {
+    const res = await this.post(OPENCODE_API.prompt(sessionId), { text });
+    if (!res.ok) throw new Error(`opencode prompt failed: HTTP ${res.status}`);
+    return res.text();
   }
 
   /** Interrupts a running turn (the API calls it `interrupt`, not `abort`). */

@@ -968,6 +968,11 @@ export function useHive(config: HarnessConfig | null): void {
       const { agents, updateAgent } = useStore.getState();
       for (const a of agents) {
         if (!a.ptyId || a.status !== 'working') continue;
+        // OpenCode agents have no interactive prompt: their PTY runs
+        // `opencode serve`, which prints nothing while the agent works, so
+        // PTY quiescence says nothing about their state — and the watcher
+        // (not this fallback) owns their idle. Never flip them idle here.
+        if (a.provider === 'opencode') continue;
         // Never fight the breaker pin (a constrained/stopped agent stays 'looping').
         const bl = breakerLevel.current[a.id];
         if (bl === 'constrained' || bl === 'stopped') continue;
@@ -995,7 +1000,10 @@ export function useHive(config: HarnessConfig | null): void {
   useEffect(() => {
     if (!config?.onboardingComplete) return;
     const iv = setInterval(async () => {
-      const agents = useStore.getState().agents.filter((a) => a.ptyId);
+      // OpenCode agents are woken over HTTP by the OpencodeWatcher, never
+      // by typing into their PTY — the PTY runs `opencode serve`, so a
+      // typed nudge would land in the server's stdin and drain nothing.
+      const agents = useStore.getState().agents.filter((a) => a.ptyId && a.provider !== 'opencode');
       for (const a of agents) {
         try {
           const inbox = await window.cth.hiveInbox(a.id);
@@ -1062,6 +1070,17 @@ export function useHive(config: HarnessConfig | null): void {
       const { messageQueues, removeQueuedMessage } = useStore.getState();
       const next = messageQueues[srcId]?.[0];
       if (!next || !target?.ptyId) return { sent: false };
+      // OpenCode agents take no typed delivery: their PTY runs
+      // `opencode serve`. The OpencodeWatcher drains their inbox over HTTP
+      // instead. A queued item for one is left to go stale — the
+      // precondition check below drops it once the inbox empties — rather
+      // than typed into the server's stdin.
+      if (target.provider === 'opencode') {
+        if (await checkPrecondition(next, () => window.cth.hiveInbox(srcId)) === 'drop') {
+          removeQueuedMessage(srcId, next.id);
+        }
+        return { sent: false };
+      }
       const now = Date.now();
       // Idle, or breaker-pinned with a terminal that has genuinely gone quiet.
       // This gate is a don't-type-mid-stream safety check, so `manual` does NOT

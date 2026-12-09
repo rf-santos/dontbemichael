@@ -113,6 +113,7 @@ import { ownerQuestionsContext, ownerRequestsContext, stuckCardsContext } from '
 import { lastAssistantLine, lastAssistantText, type SaidLine } from './transcriptText';
 import { stopReasonFor, type OfficeStopReason } from '../shared/officeBreak';
 import { RESTARTED_NOTE } from '../shared/upkeep';
+import { translateOpencodeEvent, type OpencodeBridgeFrame } from './opencodeBridge';
 
 /** An MCP tool, or Claude Code's tools for MCP resources. */
 function isMcpCall(tool: string | undefined): boolean {
@@ -131,7 +132,7 @@ const NAMED_REFUSALS: ReadonlySet<string> = new Set([REFUSAL_WEB_TOOL, REFUSAL_W
  *  runs in. */
 const PATH_FREE_TOOLS: ReadonlySet<string> = new Set(['Grep']);
 
-interface HookPayload {
+export interface HookPayload {
   hook_event_name?: string;
   agent_id?: string | null;
   /** Set by the shim when the call came from a Task subagent of agent_id. */
@@ -140,6 +141,12 @@ interface HookPayload {
   transcript_path?: string;
   /** Status-line payloads only: the session's live context accounting. */
   context_window?: { total_input_tokens?: number; context_window_size?: number };
+  /** OpenCode usage frames only (opencodeBridge.ts): the session's latest
+   *  cumulative token counts and reported cost, alongside the Status
+   *  context accounting above. Stored per agent (usageFor), never
+   *  appended to the cost ledger here: usage.updated is a cumulative
+   *  snapshot, and the ledger's append path (Phase 8) owns dedup. */
+  opencode_usage?: { cost: number; input: number; output: number; cacheRead: number; cacheWrite: number };
   /** Status-line payloads only, on a Claude plan: each usage window's fill and
    *  reset time (`five_hour`, `seven_day`, ...). */
   rate_limits?: unknown;
@@ -359,7 +366,19 @@ export class HookServer {
         } catch { /* ignore */ }
         // The sender is whoever owns the frame's secret (issue #61, eng E3): a
         // frame without one, or naming someone else, reaches no consumer; a
-        // tool check from it is refused, never allowed.
+        // tool check from it is refused, never allowed. OpenCode frames carry
+        // `source: 'opencode'` and are translated + authenticated inside
+        // handleOpencodeEvent, so they skip this branch (their token would be
+        // consumed twice: authenticate deletes it on success).
+        if ((payload as { source?: unknown }).source === 'opencode') {
+          let res: unknown = {};
+          try { res = this.handleOpencodeEvent(payload as unknown as OpencodeBridgeFrame); } catch (e) {
+            try { this.hive.failureObserver?.('hook-server', e); } catch { /* the verdict below still goes out */ }
+            res = {};
+          }
+          conn.end(JSON.stringify(this.named(res ?? {})));
+          return;
+        }
         if (!this.authenticate(payload)) {
           conn.end(JSON.stringify(payload.hook_event_name === 'PreToolUse' ? mcpDeny(HOOK_SENDER_UNCHECKED) : {}));
           return;
@@ -509,6 +528,15 @@ export class HookServer {
     return this.contextById.get(agentId);
   }
 
+  /** An OpenCode agent's latest cumulative usage snapshot (from its
+   *  `session.usage.updated` events, via the bridge), or undefined if none
+   *  has arrived. The cumulative counts are stored, never appended to the
+   *  cost ledger: the ledger's append path owns dedup (Phase 8). */
+  usageFor(agentId: string): { cost: number; input: number; output: number; cacheRead: number; cacheWrite: number; sessionId: string | null; ts: number } | undefined {
+    return this.opencodeUsage.get(agentId);
+  }
+  private opencodeUsage = new Map<string, { cost: number; input: number; output: number; cacheRead: number; cacheWrite: number; sessionId: string | null; ts: number }>();
+
   /** A refusal names the Research agent by its current name (owner, ship 2 D17).
    *  Only the app's fixed refusals, written with the default name, are
    *  changed; a reason that carries a path or anyone's name already has the
@@ -521,7 +549,26 @@ export class HookServer {
     return n === RESEARCH_NAME ? res : { ...o, hookSpecificOutput: { ...o!.hookSpecificOutput, permissionDecisionReason: researchText(r, n) } };
   }
 
-  private handle(p: HookPayload): unknown {
+  /**
+   * The OpenCode entry point: one bridge frame in, the shared hook verdict
+   * out. Authenticates exactly like a shim frame (the sender comes from the
+   * per-start seal, never from the frame), translates the OpenCode signal
+   * into the HookPayload the other engines already send, then runs the
+   * SAME handle() — same gates, same breaker feed, same stuck detection,
+   * same drain — with `{opencode: true}` so only the Stop branch differs
+   * (it answers the drain there, because there is no PTY to type a guarded
+   * nudge into). A frame that fails auth, or translates to nothing, gets
+   * `{}` and reaches no consumer.
+   */
+  handleOpencodeEvent(frame: OpencodeBridgeFrame): unknown {
+    const payload = frame as unknown as HookPayload;
+    if (!this.authenticate(payload)) return {};
+    const translated = translateOpencodeEvent(frame);
+    if (!translated) return {};
+    return this.handle(translated, { opencode: true });
+  }
+
+  private handle(p: HookPayload, opts: { opencode?: boolean } = {}): unknown {
     const agentId = p.agent_id ?? undefined;
     const rawEvent = p.hook_event_name ?? 'Unknown';
     const event = rawEvent === 'BeforeAgent' ? 'UserPromptSubmit' : rawEvent;
@@ -567,6 +614,12 @@ export class HookServer {
           tokens: cw.total_input_tokens,
           limit: cw.context_window_size
         });
+      }
+      // OpenCode usage frames ride the same Status event: keep the latest
+      // cumulative snapshot beside the context accounting (usageFor), so
+      // the fleet/cost readers have tokens without a transcript to mine.
+      if (agentId && p.opencode_usage) {
+        this.opencodeUsage.set(agentId, { ...p.opencode_usage, sessionId: p.session_id ?? null, ts: Date.now() });
       }
       if (agentId && p.rate_limits) this.plan({ kind: 'limits', agentId, rateLimits: p.rate_limits });
       return {};
@@ -671,6 +724,20 @@ export class HookServer {
       if (event === 'Stop' && this.isGod(agentId) && !p.stop_hook_active) {
         try { this.ownerNotesAtStop(agentId, this.godSessionTranscript); }
         catch (e) { console.error('[owner notes]', e); }
+      }
+      // OpenCode only: there is no renderer PTY to type a guarded nudge
+      // into — the server's PTY runs `opencode serve` — so the drain
+      // happens HERE, at Stop: drainForStop() answers whether unread mail
+      // waits, and {decision:'block', reason} is the plugin's (and
+      // Codex's) "continue with this prompt" contract. The Claude path
+      // below is untouched: it still returns {} and the renderer wakes
+      // the agent later through its guarded idle-only delivery path.
+      if (opts.opencode && event === 'Stop') {
+        const drain = this.hive.drainForStop(agentId);
+        if (drain.block && drain.reason) {
+          this.emit(agentId, event, p);
+          return { decision: 'block', reason: drain.reason };
+        }
       }
       this.notify(agentId, NOTIFY_FINISHED);
       this.emit(agentId, event, p);
