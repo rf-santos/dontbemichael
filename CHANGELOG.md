@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format is based on
 
 Don't Be Michael keeps its own version line, starting at 0.0.1.
 
+## [Unreleased]
+
+The next minor release (0.6.0): the office runs on OpenCode as well as Claude Code.
+Everything below was exercised end to end against real `opencode serve` 2.2.7 servers
+with a scripted stand-in provider — no real Qwen4, vLLM or cloud model has run this
+path yet, so model quality on OpenCode is still unproven on a real machine.
+
+### Added
+- **Run the office on OpenCode, with no Claude plan.** Pick OpenCode as the engine in setup: each team member runs as its own `opencode serve` (pinned to 2.2.7) on your computer, and the app drives it over HTTP. Michael defaults to a local Qwen4 model served through vLLM, so local work costs $0; a member saved with a Claude model is migrated by family at spawn, and Anthropic, OpenAI or Google models work with your own key. Setup installs the OpenCode CLI and checks your provider answers, with no Claude sign in.
+- **OpenCode members work the office like Claude members do.** They read and answer their inbox, their conversations resume by serve session id after a restart, Restart & Continue works for Michael on OpenCode too, skills are copied for OpenCode as well as Claude, and Reset starts an OpenCode member fresh.
+- **Folders stay private on OpenCode.** The permission map denies the web to everyone except Research, and the app's plugin refuses a read, edit, write or shell call outside a member's own folders before it runs, even when the app's own hook server is down.
+- **OpenCode tools, costs and Pulse.** A member gets the app's own mail, integrations, git and WhatsApp tools, plus any MCP integration you granted it, through an allowlist — nothing else is offered. Pulse shows OpenCode work per session at $0 for local models, never folded into Claude's totals.
+- **Watch OpenCode work.** The Work tab shows an OpenCode member's session as a stream of prompts, replies and tool calls instead of a terminal log, and Settings, Agents lists each OpenCode member's provider, model and server port.
+- **Proven by test, not only by code.** A 10-step live smoke test (god assigns, member works and closes the task, a permission ask reaches Michael, restart resumes the session, a cross-folder read is refused) passes twice over, and five agents ran a full hour with no port collision, no memory or file-handle growth and no polling errors. Full suite: 4673 tests, 4605 pass, the 15 failures all the known environmental set.
+
+### Known regressions
+- **No Mac sandbox for OpenCode.** Claude Code's sandbox held an agent's shell commands to its folders even when a hook or a permission rule missed; OpenCode has no equivalent, so the plugin veto is the only enforcement, and its shell half reads the command's text — a path held in a variable, built inside the command, or reached after a `cd` is not caught, and neither is a shell write into a folder that is read-allowed but write-denied. Keep Michael on Claude until a real-model run has exercised the veto against a model that actually tries to leave its folders.
+- **No Claude-account connectors for OpenCode.** HubSpot, Google Drive, Gmail, QuickBooks and the rest live on your Claude account, and the app holds no credential for them, so they never reach an OpenCode member. The app's own integrations do, through the MCP allowlist.
+- **A session killed mid-turn stays "busy" until one prompt revives it.** If an OpenCode member's server is killed in the middle of a turn, the session stays busy after restart and the watcher alone never drains its waiting mail — one prompt from you revives it, and the watcher then drains. Nothing in its inbox is lost.
+
 ## [0.5.5] (2026-12-08)
 
 ### Added

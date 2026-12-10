@@ -52,6 +52,7 @@ runs on your computer.
 - [Your team](#your-team)
 - [A mailbox for every job](#a-mailbox-for-every-job)
 - [What the office does](#what-the-office-does)
+- [Run the office on OpenCode](#run-the-office-on-opencode-no-claude-plan-needed)
 - [Getting started](#getting-started)
 - [Your data](#your-data)
 - [For developers](#for-developers)
@@ -63,10 +64,13 @@ runs on your computer.
 
 Don't Be Michael is a desktop app that runs a small office of AI team members for your business.
 
-Each team member is a [Claude Code](https://claude.com/claude-code) agent with a specific role
+Each team member is an AI agent with a specific role
 (finance, customer support, sales, marketing, and more). Michael is the office manager. You talk
 to him. He routes the work, answers the team's questions, and only brings you the decisions that
-need your attention.
+need your attention. Each member runs on [Claude Code](https://claude.com/claude-code), or on
+[OpenCode](https://opencode.ai) with a model of your own — a local model on your computer, or one
+from Anthropic, OpenAI or Google — with no Claude plan needed. See
+[Run the office on OpenCode](#run-the-office-on-opencode-no-claude-plan-needed).
 
 Everything runs on your computer, on the Claude plan you already have. Each team member has a
 desk in an office you can watch, with a pod for each department around Michael's glass office, so
@@ -236,7 +240,10 @@ member's work live.
 Setup asks for your business name, your kind of business, the owner and your headquarters
 address. Contact details, hours and prices are optional and can wait for Settings. Michael then
 suggests a starter team: you pick who joins and where each one works. The last step, Get Michael ready, installs Claude Code if your computer doesn't have it
-and signs you in where you can see it, or takes an Anthropic API key instead.
+and signs you in where you can see it, or takes an Anthropic API key instead. To run the office
+on OpenCode instead, pick OpenCode as the engine: setup installs the OpenCode CLI (pinned to
+2.2.7) and checks your model is reachable, with no Claude sign in. Michael defaults to a local
+Qwen4 model served on your own computer.
 
 </td>
 <td width="50%">
@@ -257,7 +264,7 @@ and signs you in where you can see it, or takes an Anthropic API key instead.
 - **Schedules.** Each team member's jobs on a clock live in the On a schedule section of its Access tab. Say when and which job ("Follow up on unpaid invoices", every weekday at 9), and the team member does it the way its Work style says. One job can have several "when" lines, like every 2 hours on weekdays plus 2 pm on weekends. A team member can ask for a schedule change; Michael decides it, and asks you on Needs you only when he can't settle it. Michael's Office schedule tab lists every job that is on.
 - **A mailbox for each team member.** Connect Gmail, Google Workspace, iCloud, Yahoo, Zoho or any other IMAP mailbox with an app password in Settings, Connections, Mailboxes. The password is tested before it is saved and stays encrypted on your computer. Then add it on a team member's Access tab to watch its inbox, and choose Can send, Send on approval or Draft only. Each mailbox has one team member watching it; others can be added to send only from it. Outlook is not supported yet.
 - **Claude connectors.** Settings, Connections, Claude connectors lists every connector on your Claude account (HubSpot, Google Drive, Gmail, QuickBooks and the rest), read from Claude by itself. Each is off until you turn it on; then give it to the team members who need it on their Access tab. QuickBooks keeps Read only or Can make changes, and Oscar starts on and Read only. Your own Claude Code servers, plugin servers included, never reach the team.
-- **Integrations.** Add an outside service with a custom REST integration in Settings. Nobody has it until you give it to a team member on its Access tab, as Read only or Can change, and taking it away holds on the next call. The app keeps the key. A connection can hold one saved call: the team member sends only its words, and the app builds the request. For team members on Claude.
+- **Integrations.** Add an outside service with a custom REST integration in Settings. Nobody has it until you give it to a team member on its Access tab, as Read only or Can change, and taking it away holds on the next call. The app keeps the key. A connection can hold one saved call: the team member sends only its words, and the app builds the request. On OpenCode the same integrations reach a team member through the app's own MCP servers; the Claude connectors above stay Claude only.
 - **Every team member's panel.** Profile first (the job, its folder and the instructions it works from), then Access (email, Claude connectors, integrations and schedules), Messages as a day by day history, Memory as readable notes, and Work, its session live.
 - **Office, Tasks, Pulse, Who talks to whom.** Tabs in the top bar switch between the office, the whole task board, Pulse (what the office got done and what each team member costs, with ways to save that change nothing until you click Apply), and who talks to whom. Get featured in Pulse builds a case study page of your office in your own brand, for you to send us; it opens as a tab of its own. A file Michael names shows as a chip; open it, and Markdown, text, JSON, CSV and pictures get a tab of their own beside these. Word files show in a tab with their headings, lists and tables, and Excel, PowerPoint and PDF files show their words, each with Open in app for the file itself. A document a team member writes from an email or its attachment links the original file and the email. A team folder named on a card opens that folder.
 - **A fresh start without losing work.** A team member that has sat idle with a long conversation writes a handoff of anything unfinished, then starts fresh. You can bring the old conversation back.
@@ -270,7 +277,7 @@ and signs you in where you can see it, or takes an Anthropic API key instead.
 
 **Private folders**
 - Michael works in your business folder, and each team member works in its own folder inside it.
-- A team member opens only its own folder. Michael can read his team's folders but not change them. On a Mac, Claude Code's sandbox and the app both enforce this. On Windows, the app checks Claude's file tools, but shell commands are not limited yet.
+- A team member opens only its own folder. Michael can read his team's folders but not change them. On a Mac, Claude Code's sandbox and the app both enforce this. On Windows, the app checks Claude's file tools, but shell commands are not limited yet. On OpenCode there is no Claude sandbox: the app's own plugin refuses file and shell calls outside a member's folders before they run, and its permission map denies the web to everyone but Research — but the shell half of that check reads the command's text, so a path held in a variable or built inside the command is not caught. See [Run the office on OpenCode](#run-the-office-on-opencode-no-claude-plan-needed).
 
 **Also**
 - **Updates.** A new version downloads in the background and arrives as a card from Michael on Needs you, with Later and Restart to update (or Download, for an install that can't update itself). Nothing restarts until you click.
@@ -279,6 +286,57 @@ and signs you in where you can see it, or takes an Anthropic API key instead.
 - **Backup and restore.** One file holds everything on this computer: every business, its team, memory, tasks, history, knowledge, settings and the team's folders, with saved passwords and keys locked by a backup password. Restore it on a new computer from Settings, General, or from the first setup screen.
 
 <div align="right">(<a href="#what-it-is">↑ back to top</a>)</div>
+
+## Run the office on OpenCode (no Claude plan needed)
+
+The office can run on [OpenCode](https://opencode.ai) instead of Claude Code. Pick OpenCode
+as the engine in setup, and each team member runs as its own `opencode serve` (pinned to
+version 2.2.7) on your computer, on `127.0.0.1`, one server per member. The app drives each
+member over HTTP, never by typing into a terminal.
+
+- **Your own model.** Michael defaults to a local Qwen4 model served on your computer through
+  vLLM (`local/qwen4-opencode`), so the office runs with no Claude subscription and local work
+  costs $0. A member saved with a Claude model is migrated by family at spawn (opus, sonnet and
+  haiku to their Anthropic 4.5 counterparts, anything else to the local default). You can also
+  point a member at an Anthropic, OpenAI or Google model with your own key. Setup checks the
+  OpenCode CLI is installed and that your provider answers, and installs the CLI for you; there
+  is no Claude sign in.
+- **The same office.** OpenCode members read their inbox and answer it like Claude members do:
+  the app's plugin in each member's server reports when a turn ends, and a watcher drains unread
+  mail and restarts a stopped member. A member's conversation resumes by its serve session id
+  after a restart, and Restart & Continue works for Michael on OpenCode too. Skills are copied
+  for OpenCode as well as Claude, and Reset clears an OpenCode member's session and starts it
+  fresh.
+- **Folders stay private.** The permission map denies the web to everyone except Research, and
+  the app's plugin refuses a read, edit, write or shell call outside a member's own folders
+  before it runs — even when the app's own hook server is down. The shell half reads the
+  command's text, so a path held in a variable, built inside the command, or reached after a
+  `cd` is not caught, and a shell write into a folder that is read-allowed but write-denied is
+  not caught either. On a Mac this replaces Claude Code's sandbox rather than matching it: keep
+  Michael on Claude until a real-model run on your machine has exercised the veto against a
+  model that actually tries to leave its folders.
+- **Tools, costs and Pulse.** An OpenCode member gets the app's own mail, integrations, git and
+  WhatsApp tools, plus any MCP integration you granted it, through an allowlist built from its
+  capabilities and grants — nothing else is offered to it, and a Claude-format `.mcp.json` is not
+  loaded. Claude-account connectors (HubSpot, Google Drive, Gmail, QuickBooks) never reach an
+  OpenCode member: the app holds no credential for them. Token use and cost come from the
+  server's own database, so Pulse shows OpenCode work per session at $0 for local models, and
+  never folds it into Claude's totals.
+- **Watch it work.** The Work tab shows an OpenCode member's session as a stream of prompts,
+  replies and tool calls from the serve API instead of a terminal log, and Settings, Agents
+  lists each OpenCode member's provider, model and server port. Claude sign in hides for an
+  OpenCode office.
+- **Proven so far, and what is not.** The whole path was exercised end to end against real
+  `opencode serve` 2.2.7 servers with a scripted stand-in provider: a 10-step smoke test
+  (god assigns, member works and closes the task, permission asks reach Michael, restart
+  resumes the session, a cross-folder read is refused) passes twice over, and five agents ran
+  a full hour with no port collision, no memory or file-handle growth and no polling errors.
+  What is still unproven: no real Qwen4, vLLM or cloud model has run this path yet — the
+  stand-in follows directions, it cannot prove a real model would read its inbox unprompted or
+  stop retrying after a refusal — and the Work tab and Settings cards have not been clicked in
+  the built app. Two known gaps: a session whose server is killed mid-turn stays "busy" after
+  restart and does not resume work on its own — one prompt from you revives it — and the veto
+  reason on a refused read surfaces as a tool error, not as words in the session.
 
 ## Getting started
 
@@ -292,6 +350,10 @@ and signs you in where you can see it, or takes an Anthropic API key instead.
   Anthropic account. You don't need to install anything first: setup ends on **Get Michael
   ready**, which installs Claude Code and signs you in. Skip it, and Needs you keeps a card that
   opens the same step until Michael can start.
+- Or, instead of Claude Code: [OpenCode](https://opencode.ai) with a model of your own. A local
+  Qwen4 model served through vLLM on your computer needs no account at all; an Anthropic, OpenAI
+  or Google model needs that provider's key. Setup installs the OpenCode CLI (2.2.7) and checks
+  your provider answers. See [Run the office on OpenCode](#run-the-office-on-opencode-no-claude-plan-needed).
 
 ### Install
 
@@ -319,7 +381,8 @@ follow.
 
 - **It stays on your computer.** Your team's work, memory and files live in folders on your
   computer. The team members themselves run through your own Claude Code and Claude plan, or
-  your Anthropic API key.
+  your Anthropic API key — or, on OpenCode, through a model of your own: a local model served on
+  your computer, or an Anthropic, OpenAI or Google key, with no Claude plan at all.
 - **Only the Research team member goes online.** In every office, one team member, Pete unless
   you rename them, does the web research. Nobody else, Michael included, opens web pages, searches
   the web or reaches the internet from a command (on a Mac). Every message to them first passes a
@@ -339,7 +402,9 @@ follow.
 ## For developers
 
 Don't Be Michael is an Electron app (React, TypeScript, xterm.js, node-pty). Each team
-member is a real Claude Code process in its own terminal. The team coordinates through the hive,
+member is a real Claude Code process in its own terminal, or a real OpenCode server
+(`opencode serve`, one per member on `127.0.0.1`) driven over HTTP — see
+[Run the office on OpenCode](#run-the-office-on-opencode-no-claude-plan-needed). The team coordinates through the hive,
 a folder of plain files with a mailbox, memory and a task board per agent; only the app commits to
 it.
 
@@ -375,7 +440,9 @@ If `node-pty` fails to load after an Electron upgrade, run `npm install` again.
 
 ### What this build leaves out
 
-Setup offers only Claude Code, signed in with a Claude account or an Anthropic API key. The code
+Setup offers Claude Code, signed in with a Claude account or an Anthropic API key, and
+OpenCode, with a model of your own (see
+[Run the office on OpenCode](#run-the-office-on-opencode-no-claude-plan-needed)). The code
 still carries presets for two other agent CLIs (Codex, the ChatGPT engine, and Gemini CLI),
 but this build doesn't offer them. A team member saved on any other engine moves to Claude Code. The app is in English only.
 Features business owners didn't use were removed in 0.3.8: voice, webhooks, Slack, git views, the

@@ -1,7 +1,8 @@
 # The Hive — autonomous multi-agent layer
 
-> How Don't Be Michael turns a room full of independent `claude`
-> processes into a collaborating, self-coordinating team with persistent memory,
+> How Don't Be Michael turns a room full of independent agent processes — a `claude`
+> CLI process, or an `opencode serve` (2.2.7) server driven over HTTP — into a
+> collaborating, self-coordinating team with persistent memory,
 > a shared blackboard, and a "god" orchestrator that runs the floor.
 
 This document is the design source of truth for the agent-collaboration layer. It
@@ -13,8 +14,12 @@ sits alongside [`SPEC.md`](./SPEC.md) (terminal/event plane) and
 
 ## 1. What we're building (and what it's called)
 
-Each spawned agent is a real `claude` CLI process with a filesystem, a system
-prompt, and a hook lifecycle. We layer four classic patterns on top:
+Each spawned agent is a real agent process with a filesystem, a system
+prompt, and a hook lifecycle: a `claude` CLI process, or — on the OpenCode engine —
+its own `opencode serve` (2.2.7) on `127.0.0.1`, driven over HTTP by the app
+(`src/main/opencodeServer.ts`). The hive layer is the same either way: the same
+files, the same router, the same god. Only the lifecycle plumbing differs — see
+§5 and `docs/designs/opencode.md`. We layer four classic patterns on top:
 
 | Behaviour the user asked for | Pattern (the name) |
 | --- | --- |
@@ -57,7 +62,11 @@ stream, retrieval, reflection, and planning.
    its public benchmarks are overstated per independent audit).
 5. **Autonomous loop = `Stop` hook.** An agent that finishes drains its inbox via
    a `Stop` hook that returns `{"decision":"block","reason":…}` to keep it
-   working, guarded by `stop_hook_active` to prevent infinite loops.
+   working, guarded by `stop_hook_active` to prevent infinite loops. On OpenCode
+   the same loop runs through the hive plugin (`<agentDir>/plugin/hive.js`), which
+   posts turn ends to the HookServer, with a 2 s polling watcher as the fallback
+   (idle when the session's `time.idle >= time.busy`); the drain prompt goes over
+   the serve API, never by typing into the serve PTY. See §5.
 
 ---
 
@@ -150,12 +159,23 @@ agent C keeps working: reads the messages, acts, replies via its own outbox
 The same hook socket drives the avatars: `PreToolUse`/`PostToolUse` payloads move
 an agent to the right station (replacing today's `mockEvents.ts` / PTY-scraping).
 
+On OpenCode the flow is the same shape with different plumbing: the hive plugin
+in the agent's server posts the turn-end frames to the HookServer (the `opencode`
+handler in `hooks.ts` reuses the drain/stuck/breaker path), and the watcher polls
+`GET /api/session/{id}` every 2 s when the plugin is down. The drain prompt is
+sent over the serve API to the recorded session id (`ses_...`, kept in the
+registry and claimed on respawn only while the row is still in the server's
+`opencode.db`), never typed into the serve PTY. A session whose server is killed
+mid-turn stays "busy" after restart and the watcher alone never revives it — one
+manual prompt does, then the watcher drains (known, Phase 11).
+
 ---
 
 ## 6. The god agent (orchestrator)
 
 A fixed, always-on agent seated at `desk-ceo` (Michael's room), `character:
-michael`, flagged `isGod`. It is an ordinary `claude` process — the *intelligence*
+michael`, flagged `isGod`. It is an ordinary agent process — a `claude` process, or
+an OpenCode serve session when the office runs on OpenCode — the *intelligence*
 — while the main process is the *mechanism* (git, sockets, routing). It owns:
 
 - **Roster & routing** (`registry.json`): who exists, their capabilities, status.
@@ -205,6 +225,18 @@ is the primary control surface — tune the prompt, not the code.
     `memory/inbox.md`, and a background tidy up (`memoryTidy.ts`, Haiku with no
     tools) sorts them in with itemised changes, so memory stays bounded.
 
+- **OpenCode engine** ✅ (2026-12-09, Phases 0–12 on the `opencode` branch):
+  the whole hive above also runs on OpenCode — one `opencode serve` (2.2.7) per
+  agent on `127.0.0.1`, driven over HTTP, with the same inbox drain, resume by
+  serve session id, folder veto, skills, reset, usage/Pulse at $0 local, MCP
+  allowlist and Work tab session stream. The decisions and per-phase evidence are
+  in `docs/designs/opencode.md` and `docs/opencode-phase*-evidence.md`; the module
+  map is in `docs/ARCHITECTURE.md` ([OpenCode engine](./ARCHITECTURE.md#opencode-engine)).
+  Two differences from the Claude path stay in force: there is no Mac sandbox for
+  OpenCode (the plugin veto is the only enforcement, and its shell half is a text
+  scan), and a session killed mid-turn stays "busy" after restart until one manual
+  prompt revives it.
+
 ---
 
 ## 8. Key risks & mitigations
@@ -220,6 +252,8 @@ is the primary control surface — tune the prompt, not the code.
 | Office data leaving through the internet (every office) | Only the Research agent (`research`, Pete by default) has web tools or shell network; the hook refuses WebFetch and WebSearch to everyone else, Michael included, whose shells get an empty strict network list. Every message to Pete passes the trust layer (`trustLayer.ts`): passed, cleaned or refused against the owner's data classes, fail closed |
 | Web text steering the team | Pete's answers pass the outbound trust layer: instructions aimed at agents are removed, the answer is labelled as information, and a likely injection is flagged to Michael only. Pete writes only to the teammate whose question he answers, or to Michael |
 | An agent posing as a teammate on the hook socket | Each start gets a secret in memory, handed over in the agent's environment; the sender is taken from it and frames without a valid one reach nothing (issue #61). The environment is readable by other processes of the same user, so this stops stale processes and name claims, not a member that reads a sibling's environment (TODOS: hand the secret over where another process cannot read it) |
+| An OpenCode agent's shell escapes its folders on Mac | OpenCode has no per-directory sandbox, so the plugin veto is the only enforcement, and its shell half judges the command's text: a path in a variable, built by concatenation, or reached after `cd`, and a shell write into a read-allowed/write-denied folder, are not caught. The file-tool half is exact (asked path and real path, symlinks resolved) and holds even when the HookServer is down (docs/designs/opencode.md §4) |
+| An OpenCode session killed mid-turn never resumes on its own | After a restart the session stays "busy" and the watcher never drains it; one manual prompt revives it, then the watcher drains the still-unread mail. The inbox is never lost, but the agent needs the nudge or a fresh session (Phase 11) |
 | An agent rewriting its own hooks or sandbox | The hook program (`<harnessHome>/hive/bin`) and `agent-settings` are locked for every agent, Michael included: shell deny-write, an `Edit` deny rule, and the hook's own folder check. Reading stays open (issue 100). Windows has no shell sandbox, so there only the file tool rules hold |
 
 ---

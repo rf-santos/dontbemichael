@@ -33,6 +33,28 @@ successful release never touches.
   from `RELEASE.md` at the tag (`tools/release-assets.cjs`), so re-running that tag's release
   workflow puts the tag's text back. Edit both, and do not re-run an old tag's workflow after.
 
+## OpenCode engine (every release)
+
+The OpenCode path ships in this branch alongside Claude Code. Its checks ride with the
+release, not after it.
+
+- [ ] **OpenCode is still pinned to 2.2.7.** The preset's install command
+  (`opencodeInstallScript`, `src/main/engineSetup.ts`) names `@opencode/cli@2.2.7` and
+  nothing else; the server API is treated as experimental and is not upgraded
+  mid-release.
+- [ ] **`CHANGELOG.md` still carries the three known OpenCode regressions** (no Mac
+  sandbox for OpenCode, no Claude-account connectors for OpenCode, a mid-turn-killed
+  session stays busy until one manual prompt revives it) and the stub-only validation
+  note. A release that drops one without the fix landing is a release that hides it.
+- [ ] **No claim of real-model validation unless a real model ran it.** The smoke and load
+  evidence on this branch is a scripted stand-in provider against real `opencode serve`
+  2.2.7 servers. A real Qwen4/vLLM or cloud-model run needs a machine with a GPU or a
+  key; until one runs, the release notes say so.
+- [ ] **The proving hop includes an OpenCode office smoke check** (spawn, one inbox task
+  done end to end, restart resumes the session) on the rehearsal machine, where a real
+  model or vLLM exists. Where only the stand-in exists, the check proves the plumbing
+  only — say which it was in the report.
+
 ## Automatic failure reports (every release)
 
 See `tools/failure-reports/README.md` and `docs/designs/auto-report-failures.md`.
@@ -115,7 +137,10 @@ exercises them. A skipped check here means they ship unwitnessed.
 
 - **Verified without a release** (unit tests, typecheck, and dev `update:simulate`):
   badge state-rendering and click-wiring for every state, and the no-update
-  acknowledgement.
+  acknowledgement. The OpenCode smoke and load runs are verified the same way (real
+  `opencode serve` 2.2.7, scripted stand-in provider) — they prove the plumbing, not a
+  real model.
 - **Only a real signed release can exercise**: `downloadUpdate`, `quitAndInstall`,
   and the Squirrel install itself. Do not let this half borrow the tested half's
-  confidence: report which is which.
+  confidence: report which is which. A real-model OpenCode run is the same kind of
+  split: only a machine with a GPU/vLLM or a cloud key can exercise it.

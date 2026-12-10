@@ -26,17 +26,100 @@ Two data planes feed one renderer:
                 └─────────┬──────────────┘
                    ┌──────┴──────────────┐
                    │ claude/codex/gemini │
+                   │  + opencode serve   │
                    └─────────────────────┘
 ```
 
 - **Terminal plane.** The main process owns a `PtyManager` that spawns each agent as a `node-pty`
   process and streams output over per-id IPC (`pty:data:<id>`). The renderer talks only through a
   typed `window.cth` bridge ([`src/preload/index.ts`](../src/preload/index.ts)), which also exposes
-  sandboxed filesystem and git helpers.
+  sandboxed filesystem and git helpers. An OpenCode agent is the exception: it runs as its own
+  `opencode serve` (2.2.7) on `127.0.0.1`, one server per agent, and the app drives it over HTTP
+  (`opencodeServer.ts`); the PTY only hosts the server process, and the Work tab shows the
+  session event stream instead of the terminal. See [OpenCode engine](#opencode-engine) below.
 - **Hive / event plane.** `hive.ts` is the on-disk multi-agent layer; `hooks.ts` runs the hook
   server that provider bridges POST lifecycle payloads to (`cth-hook` for Claude Code and Codex,
-  `gemini-hook` for Gemini CLI). `memory.ts` wraps the MemPalace CLI for search by meaning. The router delivers messages, drains
-  provider outboxes, the GOD agent adjudicates, and idle/inbox wakeups keep workers draining mail.
+  `gemini-hook` for Gemini CLI, the hive plugin in each OpenCode server's `<agentDir>/plugin/hive.js`
+  for OpenCode). `memory.ts` wraps the MemPalace CLI for search by meaning. The router delivers messages, drains
+  provider outboxes, the GOD agent adjudicates, and idle/inbox wakeups keep workers draining mail. For OpenCode the
+  plugin reports turn ends and a polling watcher (`opencodeWatcher.ts`) is the fallback; see
+  [OpenCode engine](#opencode-engine) below.
+
+## OpenCode engine
+
+The office runs on OpenCode as a first-class engine alongside Claude Code
+(`BUILD_ENGINES` is `['claude', 'opencode']`; the design decisions and the
+per-phase evidence live in `docs/designs/opencode.md` and
+`docs/opencode-phase*-evidence.md`). OpenCode is pinned to **2.2.7**; do not
+upgrade mid-project — the server API is treated as experimental.
+
+- **Setup, no Claude login.** `engineSetup.ts` finds or installs the OpenCode CLI
+  (`npm install -g @opencode/cli@2.2.7`, no native installer exists) and probes the
+  configured provider: a live `GET /v1/models` against the local vLLM, or a stored
+  key for Anthropic/OpenAI. There is no account sign-in for OpenCode. Get Michael
+  Ready shows provider-aware rows, and Michael defaults to `local/qwen4-opencode`.
+- **One server per agent.** `opencodeConfig.ts` writes each agent's `opencode.json`
+  (model, permission map, `skills` array, `mcp` block, `_hive.allowedDirs`) and agent
+  file, and picks a deterministic port per agent id on `127.0.0.1`.
+  `opencodeServer.ts` starts the server (fresh `OPENCODE_SERVER_PASSWORD` per start,
+  held in memory only) and speaks its HTTP API: Basic `opencode:<password>` on every
+  `/api/*` route, liveness via `GET /api/info`, sessions, prompts, messages, events.
+- **Lifecycle bridge + watcher.** `opencodeBridge.ts` installs the per-agent hive
+  plugin at `<agentDir>/plugin/hive.js` (2.2.7 loads `<configDir>/plugin/`, not
+  `<configDir>/.opencode/plugin/`), which posts turn ends to the HookServer on
+  `HIVE_SOCK`; `opencodeWatcher.ts` polls `GET /api/session/{id}` every 2 s as the
+  fallback (idle when `time.idle >= time.busy` — there is no session-status endpoint
+  in 2.2.7). The `opencode` handler in `hooks.ts` reuses the Claude drain/stuck/
+  breaker path, so an OpenCode member drains its inbox and escalates permission asks
+  to Michael the same way. A session killed mid-turn stays "busy" after restart and
+  the watcher alone never revives it — one manual prompt does (known, Phase 11).
+- **Folder veto.** `folderAccess.ts` translates the folder policy into the
+  `opencode.json` permission map (web denied except Research) and the plugin veto
+  (`opencodeVetoScope` / `opencodeVetoDecision` / `opencodeShellVetoDecision`): a
+  file-tool call outside the agent's folders is refused exactly, even when the
+  HookServer is down; a shell call is judged by its text, so a path in a variable,
+  built by concatenation, or reached after `cd` is not caught, and a shell write
+  into a read-allowed/write-denied folder is not caught either. On Mac this is the
+  only enforcement — Claude Code's sandbox has no OpenCode equivalent.
+- **Models.** `resolveOpencodeModel()` migrates saved Claude ids by family (opus,
+  sonnet, haiku → their Anthropic 4.5 counterparts; fable/unknown → the local Qwen4
+  default). The 5.x Claude ids map down one generation within their tier, a
+  documented downgrade.
+- **Skills, memory, reset.** Skills are copied to `<agentDir>/.opencode/skills` and
+  named in `opencode.json`'s `skills` array (OpenCode discovers skills from the
+  server's cwd upward, not from the config dir). Reset removes
+  `<agentDir>/.opencode/` whole and the recorded session id, so the next spawn
+  bootstraps fresh; sessions live in the server's `opencode.db` (one DB per machine,
+  not per-member deletable).
+- **Usage / Pulse.** `opencodeUsage.ts` reads the session's cumulative row from the
+  server's `opencode.db` (`session_v2`) and the last assistant message's tokens
+  against the 262144 local limit. Local models price at $0 in `pricing.ts` (tokens
+  still count); cloud models price by their `provider/id` ref. Pulse receives the
+  sample through the non-Claude branch, folded per session and never into Claude's.
+  The durable cost ledger takes no OpenCode rows (same as Codex).
+- **MCP / connectors.** `opencodeMcp.ts` builds the `mcp` block of `opencode.json`
+  as an allowlist from the agent's capabilities and integration grants only: the
+  app's own stdio servers (`md-mail`, `md-integrations`, `md-git`, `md-whatsapp`)
+  plus granted owner-added MCP integrations as `remote` entries at the broker.
+  Claude-account connectors (HubSpot, Google Drive, Gmail, QuickBooks) are never
+  emitted — the app holds no credential for them. A `.mcp.json` in the server's cwd
+  is not loaded in serve mode, so it is no way around the allowlist. Grant changes
+  after spawn ask for a restart through `opencodeMcpGrantSig`, like Claude's.
+- **UI.** The preset carries `resumeViaSession`: resume is the serve session id,
+  claimed only when the row is still in `opencode.db` (`opencodeSessionExists`);
+  nothing rides in argv. The Work tab shows the session event stream
+  (`src/shared/opencodeSessionFeed.ts` + `OpencodeSessionStream.tsx`, polled every
+  2 s over the `opencode:sessionFeed` IPC) instead of the serve PTY log for OpenCode
+  agents; `OpencodeSettings.tsx` (Settings > Agents) shows provider / model /
+  server port, and the Claude sign-in card hides for an OpenCode office.
+- **Proven so far.** All of the above was exercised live against real `opencode
+  serve` 2.2.7 servers with a scripted stub provider only — this environment has no
+  GPU and no local Qwen4/vLLM, so no real-model validation is claimed: 10/10 smoke
+  steps (god assigns, member works and closes, permission ask → god inbox, restart
+  resumes, cross-folder read refused) reproduced twice, and a 5-agent 60-minute load
+  test (no port collisions, RSS flat-to-down, 8,995 feed polls, 0 errors). Full test
+  suite at Phase 11: 4673 tests, 4605 pass, 15 fail, all 15 the known environmental
+  set. See `docs/opencode-phase11-evidence.md`.
 
 ## Project structure
 
@@ -46,7 +129,7 @@ src/
     index.ts                 window, IPC handlers, quit guard
     pty.ts                   node-pty manager (spawn/write/resize/kill/stream)
     hive.ts                  on-disk multi-agent layer (memory, mailboxes, router)
-    hooks.ts                 hook server + provider hook shims (`cth-hook`, `gemini-hook`); takes each frame's sender from its per start secret (HIVE_HOOK_SEAL, #61) and refuses frames without a valid one
+    hooks.ts                 hook server + provider hook shims (`cth-hook`, `gemini-hook`); takes each frame's sender from its per start secret (HIVE_HOOK_SEAL, #61) and refuses frames without a valid one. The `opencode` handler takes the same frames from the hive plugin in an OpenCode server (see [OpenCode engine](#opencode-engine)) and reuses the drain/stuck/breaker path; Claude's path is untouched
     hookShell.ts             the shell Claude Code runs hooks and the status line in (bash, or PowerShell on Windows
                              without Git Bash), and each hook command written for it
     memory.ts                search by meaning over company knowledge (MemPalace CLI wrapper, degrade-to-noop)
@@ -72,10 +155,18 @@ src/
                              business menu and Settings, Your businesses (listBusinesses, addBusiness, relocateBusiness)
     engineSetup.ts           Get Michael ready: finds Claude without a shell, Claude's standalone install script,
                              sign in state (`claude auth status`), the Anthropic API key check
-                             (docs/designs/get-michael-ready.md; status types in shared/engineSetup.ts)
-    transcript.ts            reads ~/.claude/projects/ JSONL transcripts for real token/cost telemetry
+                             (docs/designs/get-michael-ready.md; status types in shared/engineSetup.ts).
+                             The OpenCode parallel finds or installs the OpenCode CLI (pinned 2.2.7, npm only —
+                             OpenCode ships no native installer) and probes the configured provider
+                             (live `GET /v1/models` on the local vLLM, or a stored key); there is no
+                             sign in for OpenCode
+    transcript.ts            reads ~/.claude/projects/ JSONL transcripts for real token/cost telemetry.
+                             OpenCode usage comes from the server's `opencode.db` instead
+                             (`opencodeUsage.ts`, see [OpenCode engine](#opencode-engine))
     telemetry.ts             live OTel collector + usage/cost feed for observability
-    usage.ts / pricing.ts    UsageProvider seam + per-model cost attribution
+    usage.ts / pricing.ts    UsageProvider seam + per-model cost attribution. Local models price at $0
+                             (tokens still count); cloud models via OpenCode price from the table by
+                             their `provider/id` ref
     breaker.ts / control.ts  cost/runaway circuit breaker (steer/constrain/stop) + HITL gate / steer / stop
     memoryTidy.ts            the background tidy up of each agent's memory index: a cheap Haiku call turns the notes in
                              memory/inbox.md into itemised changes, applied by shared/memoryIndex.ts (HIVE.md section 7)
@@ -228,6 +319,20 @@ src/
     officeFile.ts            <harnessHome>/office.json, the office's own record (shared/officeRecord.ts), with its lasting
                              id (ensureOfficeId); officeSwitchGuard refuses another business's office while settings
                              are not yet per business
+    opencodeConfig.ts        OpenCode per-agent files: `opencode.json` (model, permission map, `skills` and `mcp`
+                             blocks, `_hive.allowedDirs`), the agent file, and the deterministic per-agent
+                             serve port on 127.0.0.1; `resolveOpencodeModel()` migrates saved Claude ids
+                             by family (see [OpenCode engine](#opencode-engine))
+    opencodeServer.ts        the `opencode serve` lifecycle (per-start password via `OPENCODE_SERVER_PASSWORD`)
+                             and the HTTP client: sessions, prompts, messages, events, health
+    opencodeBridge.ts        the per-agent hive plugin (`<agentDir>/plugin/hive.js`): posts turn ends to the
+                             HookServer and vetoes out-of-folder file/shell calls before they run
+    opencodeWatcher.ts       the 2 s polling fallback: session idle via `time.idle >= time.busy`, inbox drain
+                             and restart detection when the plugin is down
+    opencodeMcp.ts           the `mcp` block allowlist for `opencode.json` (app's own servers + granted
+                             owner-added integrations) and `opencodeMcpGrantSig`, the restart sig
+    opencodeUsage.ts         token/cost reads from the server's `opencode.db` (`session_v2`,
+                             `opencodeSessionExists`) for the telemetry fallback, Pulse and the context gauge
     inheritedEnv.ts          drops the settings a Claude Code session hands down when the app was started inside one
                              (a dev run), so the team and the checks never run on the host session's own
     skills.ts                skills: the ones installed for each CLI on this machine, and a catalog of what could be;
@@ -251,7 +356,9 @@ src/
     worktreeDeps.ts          links the base checkout's dependencies into an isolated worktree
   shared/                    code both processes use
     buildFeatures.ts         switches for surfaces hidden in this build (git, IDE, temp workers, org trigger, Skills)
-    agentProvider.ts         engine presets; BUILD_ENGINES is what setup offers (Claude Code today)
+    agentProvider.ts         engine presets; BUILD_ENGINES is what setup offers (Claude Code and OpenCode).
+                             The OpenCode preset carries `resumeViaSession` (resume by serve session id,
+                             no CLI flag) and `canReceiveInbox: true` since the Phase 3 lifecycle bridge
     officePack.ts / officeRoles.ts / businessProfile.ts / teamPlan.ts   Office Pack schema, show roles and the department each member sits in (departmentOf), business profile, team plan
     agentDefinition.ts       each agent's levels and outward capabilities
     mailboxes.ts             mailbox and Capabilities types, providers, and mailAccess (the one mail rule,
@@ -266,6 +373,8 @@ src/
                              books roles like Oscar default to Read only)
     officeOpen.ts            the Office open message each agent gets after closing time
     officeHome.ts            where an added business's office folder goes (~/HarnessAgents_<business name>)
+    opencodeSessionFeed.ts   the OpenCode Work tab view model: serve API messages → feed entries (prompt,
+                             reply, tool call with file/command + status), chronological, idle markers skipped
     businessHours.ts / currencies.ts / languages.ts / socialSite.ts / photon.ts   the company profile's pickers:
                              hours by day, written as one line agents read; the currency and language lists; a social
                              link's site; address suggestions from Photon (OpenStreetMap), called from main
@@ -276,7 +385,10 @@ src/
                              Pete's walls (his own folders only; his file tools open no temp folder, his shell
                              only /tmp) and everyone's wall around his; every agent's wall, Michael's included,
                              around each other member's hive folder and the hive's history (withMemberWall,
-                             memberWallDecision)
+                             memberWallDecision). The OpenCode translation is the `opencode.json`
+                             permission map plus the plugin veto (`opencodePermissionMap`,
+                             `opencodeVetoScope` / `opencodeVetoDecision` /
+                             `opencodeShellVetoDecision`); see [OpenCode engine](#opencode-engine)
     ownValue.ts              reads a lookup table by its own keys only, never one inherited from Object
     appName.ts               app name, data folder name, dontbemichael:// URL scheme
     missions.ts              schedules: ownership, next run, the scheduler's arm plan, one-schedule edits,
@@ -405,6 +517,9 @@ src/
                              asks before any way out of Edit loses unsaved changes
     ResearchPrivacySettings, Settings > Research & privacy: Pete's on and off row and what the team may send him;
                              shell/research.ts starts and stops it, in every office, and gives its current name
+    OpencodeSessionStream,   the Work tab's session event stream for OpenCode agents (polls
+                             `opencode:sessionFeed` every 2 s), shown in place of the serve PTY log
+    OpencodeSettings,        Settings > Agents: one block per OpenCode member — model provider, model, live server port
     ErrorBoundary,           a crash in the window shows a recovery screen with Reload, not a blank window
     ProfileTab,              the first tab on every agent: job, folder (Open folder), full instructions
     MemoryNotes,             an agent's Memory tab as grouped notes; "Show the file" keeps the raw text
