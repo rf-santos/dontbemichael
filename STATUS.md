@@ -415,9 +415,82 @@ record at `~/workspace/dontbemichael-opencode.muse-github-snapshot-sync.json`.
       default-model picker and Claude plan-price row stay Claude-shaped
       (follow-ups, not regressions); the wizard Ready step stays
       Claude-only by design (Phase 5).
-- [ ] Phase 11 — full test parity (unit + smoke + load)
-- [ ] Phase 12 — rollout/docs
+- [x] Phase 11 — full test parity (unit + smoke + load), done 2026-12-09
+      (stub provider only; no real model, no vLLM). New
+      `test/opencode-parity.test.cjs` (14 tests, the genuine gaps: spawn
+      `startOpencodeServer` had no unit test at all, Phase 6 migration at
+      the config level, `deniedReadPathsFromPolicy`, usage-parser edges,
+      god-member reset; preset/permission-map/MCP/usage already covered
+      and not duplicated). One source seam: `startOpencodeServer` gains
+      `env?`/`cwd?` so a plugin-carrying server can be started directly
+      (the PTY path already passed those; no shipped behaviour changes).
+      Regression re-confirmation: no-dashes + add-business 15/15 pass,
+      the 3 Phase 10 fixes still in place (0 em dashes in en.json, the
+      `isClaudeProvider(godProvider)` wizard condition). Live smoke, real
+      `opencode serve` 2.2.7 + scripted stub (harness `/tmp/oc11/`):
+      **10/10 PASS, reproduced twice** — god assigns, member reads inbox
+      / writes outbox reply + work report / closes via `mv` to `.done`,
+      permission-ask → god inbox "Kelly is stuck" + Needs-you instruction,
+      restart resumes the session id (bogus id 404s), cross-folder read
+      vetoed (3 attempts, all tool state `error`, canary never leaked),
+      mid-turn SIGKILL detected (`no-server`), session resumes, inbox
+      intact. **New finding:** a mid-turn-killed session stays "busy"
+      after restart and the watcher alone never revives it — one manual
+      prompt does, then the watcher drains (see evidence §4/§7). Load
+      test, 5 agents, full 60 min: **PASS** — ports 4100/4157/4138/4195/
+      4176, no collisions; RSS 279–299 MB → 263–266 MB per serve (down,
+      no growth), fds 24–30 → 20; 8,995 feed polls, 30 stub completions,
+      0 errors; all 5 sessions still answer. Full suite: **4673 tests,
+      4605 pass, 15 fail — all 15 the known environmental set** (9
+      local-git shim, 2 dock-scroll, 1 deep-path, 1 index-write, 1
+      secrets-file, 1 timed-out PATH capture); the 16th baseline failure
+      (case-study screen) passes under `ELECTRON_DISABLE_SANDBOX=1` +
+      `xvfb-run`. `npm run typecheck` green (node + web). Evidence:
+      `docs/opencode-phase11-evidence.md`. One VM restart mid-phase
+      wiped `/tmp` (killed the first load attempt ~2 min in and the
+      smoke artifacts); the binary was re-downloaded, the harness
+      rebuilt, the smoke re-run clean, and the load restarted from
+      scratch for the full hour.
+      Still unverified: real Qwen4/vLLM, the vLLM + xhigh flow, a real
+      model calling tools, the clicked Work tab / Settings, the PTY kill
+      path, and the mid-turn busy-session revival (needs one prompt).
+- [x] Phase 12 — rollout/docs, done 2026-12-09 (docs only, no code changed).
+      README.md (new "Run the office on OpenCode" section + corrected
+      Claude-only lines: setup offers, integrations, "each team member is a
+      Claude Code process"), docs/ARCHITECTURE.md (new "OpenCode engine"
+      section, diagram + module map: six new opencode module entries,
+      corrected engineSetup/folderAccess/transcript/usage/hooks/agentProvider
+      lines), HIVE.md (OpenCode as a second engine path in the intro, §1, §2
+      decision 5, §5, §6, a §7 "OpenCode engine ✅" entry, two new §8 risk
+      rows), CHANGELOG.md (new top `## [Unreleased]` entry — the draft 0.6.0
+      release note, with the three known regressions stated plainly and the
+      stub-only caveat in its head), RELEASE-CHECKLIST.md (new "OpenCode
+      engine (every release)" section + the tested-vs-rc-only split).
+      Phase 7 resume-note reassessment: no "imperfect history resume" wording
+      exists anywhere in the repo (only an unrelated blog-post "imperfect"),
+      so nothing was removed; resume is stated positively (serve session id,
+      reset bootstraps fresh). Stale-wording sweep: the five files are clean
+      afterwards; the design doc's "workers-only" §5 stays as dated history
+      (already annotated "Phase 3 landed"); one code comment flagged, not
+      fixed (`agentProvider.ts` `BUILD_ENGINES` "worker engine" — the Phase 11
+      smoke ran Michael as god on OpenCode, so it under-describes it now);
+      `docs/FEATURES.md` has no OpenCode entry yet (follow-up at release cut).
+      `npm run typecheck` green (node + web); the four doc-pinning test files
+      (readme-platforms, release-mac-only, case-study-docs, no-upstream)
+      26/26 pass. No full-suite run (docs only). Evidence:
+      `docs/opencode-phase12-evidence.md`. `package.json` / `RELEASE.md` /
+      `build/release-notes.md` still say 0.5.5 — they move together at tag
+      time. Committed locally, NOT pushed.
 
-## What is NOT done (Phases 11–12)
+## What is NOT done
 
-Full test parity, rollout/docs. See `docs/designs/opencode.md`.
+Nothing in Phases 0–12: all twelve phases are done locally. Phases 3–10 are
+published on GitHub (snapshot commits); Phase 11 is committed locally
+(`b3f1f28`) and not yet pushed; Phase 12 is committed locally and not yet
+pushed. What remains is the push of Phases 11–12 (snapshot, changed files
+only, with Ricardo's approval), the 0.6.0 version bump + `RELEASE.md` /
+`build/release-notes.md` at tag time, a `docs/FEATURES.md` entry for the
+OpenCode engine, and the still-unverified items carried from Phases 10–11:
+real Qwen4/vLLM on Ricardo's machine or a Mac, a real model calling tools end
+to end, the clicked Work tab / Settings in the built app, and the PTY kill
+path. See `docs/designs/opencode.md`.

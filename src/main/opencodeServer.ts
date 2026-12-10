@@ -279,9 +279,17 @@ export interface OpencodeServerHandle {
 
 export interface StartOpencodeServerOptions {
   agentId: string;
-  /** The agent folder: the server's cwd, so it reads that agent's
-   *  `opencode.json` and `.opencode/agent/`. */
+  /** The agent folder: the server's config dir, so it reads that agent's
+   *  `opencode.json` and `.opencode/agent/`. Also the default cwd. */
   dir: string;
+  /** Working directory for the server process; defaults to `dir`. The app
+   *  runs the server with cwd = the member's working folder while
+   *  `OPENCODE_CONFIG_DIR` (in `env`) points at the agent folder. */
+  cwd?: string;
+  /** Extra env for the server process — the plugin's `HIVE_SOCK`,
+   *  `OPENCODE_CONFIG_DIR`, `HIVE_ALLOWED_DIRS` from `ensureAgent`.
+   *  Merged under `OPENCODE_SERVER_PASSWORD`, which always wins. */
+  env?: Record<string, string>;
   port: number;
   /**
    * The server password. When given, it is passed as
@@ -307,8 +315,8 @@ export async function startOpencodeServer(opts: StartOpencodeServerOptions): Pro
   const password = opts.password ?? randomBytes(18).toString('base64url');
   const client = new OpencodeClient(port, { password });
   const child: ChildProcess = spawn(opts.command ?? 'opencode', opencodeServeArgs(port), {
-    cwd: opts.dir,
-    env: { ...process.env, OPENCODE_SERVER_PASSWORD: password },
+    cwd: opts.cwd ?? opts.dir,
+    env: { ...process.env, ...(opts.env ?? {}), OPENCODE_SERVER_PASSWORD: password },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let startLog = '';
